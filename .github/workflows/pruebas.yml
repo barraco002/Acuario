@@ -104,6 +104,7 @@ jobs:
       - name: Plantillas
         continue-on-error: true
         run: |
+          D:\LibreOffice\program\python.exe crear_plantilla.py --perfil clon --tema dark-castle
           D:\LibreOffice\program\python.exe crear_plantilla.py --perfil clon --tema aquarius --fijar-por-defecto
           D:\LibreOffice\program\python.exe mejoras\crear_plantilla_apa.py --perfil clon
           D:\LibreOffice\program\python.exe mejoras\crear_plantilla_manuscrito.py --perfil clon
