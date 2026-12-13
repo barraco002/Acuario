@@ -1000,7 +1000,10 @@ def _escribir_atomico(ruta, texto):
             f.write(texto)
             f.flush()
             os.fsync(f.fileno())
-        os.replace(tmp, ruta)
+        # Obsidian (u otro lector) puede tener la nota abierta un instante: reintentar ~0,5 s antes
+        # de rendirse. Si no se pudo, la nota anterior queda intacta y se avisa con error.
+        if not _reemplazar_con_reintentos(tmp, ruta, intentos=10, espera=0.05):
+            raise PermissionError(13, "la nota esta bloqueada por otro programa", ruta)
     finally:
         if os.path.exists(tmp):
             try:
@@ -3363,7 +3366,36 @@ class _EscuchaContador(*_CONTADOR_BASES):
         tmp = "%s.%d.tmp" % (self.ruta_json, _th.get_ident())
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(datos, f)
-        os.replace(tmp, self.ruta_json)
+        if not _reemplazar_con_reintentos(tmp, self.ruta_json):
+            # La pildora tuvo el archivo abierto todo el rato: no perder esta cifra; se reemite
+            # en breve por la misma via que el reintento por cerrojo ocupado.
+            if not getattr(self, "_pendiente", False):
+                self._pendiente = True
+                try:
+                    _threading_contador.Timer(0.45, self._emitir_seguro).start()
+                except Exception:
+                    self._pendiente = False
+
+
+def _reemplazar_con_reintentos(tmp, destino, intentos=6, espera=0.02):
+    """os.replace con reintentos breves. En Windows falla con PermissionError si otro proceso (la
+    pildora, que lo lee cada 120 ms) tiene abierto el destino justo en ese instante; antes la cifra
+    se perdia en silencio y quedaba un .tmp huerfano por cada choque. Devuelve True si sustituyo;
+    si no, borra el .tmp, deja el destino como estaba y devuelve False."""
+    for i in range(intentos):
+        try:
+            os.replace(tmp, destino)
+            return True
+        except PermissionError:
+            if i + 1 < intentos:
+                time.sleep(espera)
+        except OSError:
+            break
+    try:
+        os.remove(tmp)
+    except OSError:
+        pass
+    return False
 
 
 def _env_sin_python_de_lo():

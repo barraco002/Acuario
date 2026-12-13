@@ -336,6 +336,19 @@ def sonda_guardas():
               probar_restaurar.soffice_en(r"D:\temp\lo-pruebas\perfil\user") is False)
         check("S3i solo perfil-restaurar -> soffice_en(perfil-restaurar) en uso",
               probar_restaurar.soffice_en(r"D:\temp\lo-pruebas\perfil-restaurar") is True)
+        # 2026-12-13: ui_guard con el mismo limite de palabra que soffice_en (sin falso positivo
+        # perfil -> perfil-restaurar) y leyendo la URL codificada (%20, acentos) del UserInstallation.
+        subprocess.run = fingir("fail", cmd_restaurar)  # type: ignore[assignment]
+        check("S3j solo perfil-restaurar -> ui_guard ve el clon libre (sin falso positivo por prefijo)",
+              ui_guard.soffice_usa_perfil(clon_user)[0] is False)
+        check("S3k solo perfil-restaurar -> ui_guard ve perfil-restaurar en uso",
+              ui_guard.soffice_usa_perfil(r"D:\temp\lo-pruebas\perfil-restaurar\user")[0] is True)
+        _cmd_esp = ('CommandLine="D:\\LibreOffice\\program\\soffice.bin" '
+                    "-env:UserInstallation=file:///D:/temp/lo%20pruebas/perf%C3%ADl "
+                    "--accept=pipe,name=lorend;urp;\nProcessId=4326\n")
+        subprocess.run = fingir("fail", _cmd_esp)  # type: ignore[assignment]
+        check("S3l clon con espacio y acento (URL %20/%C3%AD) -> en uso",
+              ui_guard.soffice_usa_perfil("D:\\temp\\lo pruebas\\perf\u00edl\\user")[0] is True)
         # DEUDA B11: ProcessId primero no parte el registro (un solo proceso con su PID y comando).
         _parsed6 = _parsear_procesos(cmd_pid_primero)
         check("S6 ProcessId antes que CommandLine -> un registro (pid, cmd) entero",

@@ -30,6 +30,12 @@ O19  Dueno por GW_OWNER: dialogo con clase SALFRAME y titulo de Writer excluido 
      GetWindow/GetForegroundWindow con restype HWND (sin truncar en 64 bits).
 O20  Variantes de titulo: sin titulo ("Sin titulo 1 - ..."), exacto "LibreOffice Writer" y
      "(solo lectura) - LibreOffice Writer" valen; titulo vacio se excluye (seguro: ocultar, no adivinar).
+O29  leer_datos: si el JSON esta a medio sustituir (lectura falla) no se da por leido; el
+     siguiente tick lo reintenta aunque el mtime no cambie (antes quedaba la cifra vieja).
+O30  Motor: si Windows bloquea un instante el contador.json (la pildora lo esta leyendo),
+     os.replace se reintenta; si sigue bloqueado no deja .tmp huerfanos.
+O31  Motor: la nota exportada a la boveda tambien aguanta un bloqueo breve (Obsidian indexando);
+     si persiste, avisa con error y deja la nota anterior intacta, sin .tmp.
 O28  Motor (FINALFIX): disposing del contador no reentra al UNO del documento (0 removes,
      marca _cerrado, limpia el estado solo si es el listener vigente, termina la pildora
      externa); la ruta normal detener_contador()->cerrar() quita los listeners 1 sola vez.
@@ -551,6 +557,119 @@ def main():
     finally:
         if _motor28 is not None and _cont_estado_previo28 is not None:
             _motor28._CONTADOR_ESTADO.update(_cont_estado_previo28)
+
+    # O29: lectura fallida del JSON (os.replace en curso / archivo a medias) se reintenta
+    try:
+        import json as _json29
+        import types as _types29
+        _dir29 = tempfile.mkdtemp(prefix="o29-")
+        _ruta29 = os.path.join(_dir29, "contador.json")
+        with open(_ruta29, "w", encoding="utf-8") as _f:
+            _f.write('{"palabras": 1')  # truncado: json.load falla
+        _st29 = _types29.SimpleNamespace(ruta_json=_ruta29, ultimo_mtime=None, datos=None,
+                                         refrescos=0)
+        _st29.refrescar_texto = lambda: setattr(_st29, "refrescos", _st29.refrescos + 1)
+        ov.Pildora.leer_datos(_st29)
+        _falla_ok = _st29.datos is None and _st29.refrescos == 0
+        _mt29 = os.path.getmtime(_ruta29)
+        with open(_ruta29, "w", encoding="utf-8") as _f:
+            _json29.dump({"palabras": 42}, _f)
+        os.utime(_ruta29, (_mt29, _mt29))  # mismo mtime: el caso que antes se perdia
+        ov.Pildora.leer_datos(_st29)
+        _reint_ok = (_st29.datos or {}).get("palabras") == 42 and _st29.refrescos == 1
+        ov.Pildora.leer_datos(_st29)
+        _quieto_ok = _st29.refrescos == 1  # sin cambios: no vuelve a refrescar
+        res(_falla_ok and _reint_ok and _quieto_ok, "O29",
+            "JSON a medias: no se da por leido y el siguiente tick lo reintenta",
+            "falla=%r reintento=%r quieto=%r datos=%r" % (_falla_ok, _reint_ok, _quieto_ok,
+                                                          _st29.datos))
+    except Exception as _e29:
+        res(False, "O29", "JSON a medias: reintento", repr(_e29)[:200])
+
+    # O30: sustitucion atomica del contador con reintentos ante PermissionError (Windows)
+    try:
+        import motor_escritura as _motor30
+        _dir30 = tempfile.mkdtemp(prefix="o30-")
+        _dest30 = os.path.join(_dir30, "contador.json")
+        with open(_dest30, "w", encoding="utf-8") as _f:
+            _f.write("viejo")
+        _real_replace30 = os.replace
+        _fallos30 = {"n": 0}
+
+        def _replace_bloqueado30(src, dst, n_fallos):
+            if _fallos30["n"] < n_fallos:
+                _fallos30["n"] += 1
+                raise PermissionError(13, "acceso denegado (lector abierto)")
+            return _real_replace30(src, dst)
+
+        # a) 2 bloqueos breves: se sustituye igual
+        _tmp30a = _dest30 + ".a.tmp"
+        with open(_tmp30a, "w", encoding="utf-8") as _f:
+            _f.write("nuevo")
+        _motor30.os.replace = lambda s_, d_: _replace_bloqueado30(s_, d_, 2)
+        try:
+            _ok_a = _motor30._reemplazar_con_reintentos(_tmp30a, _dest30, espera=0.001)
+        finally:
+            _motor30.os.replace = _real_replace30
+        with open(_dest30, encoding="utf-8") as _f:
+            _cont_a = _f.read()
+        _a_ok = _ok_a is True and _cont_a == "nuevo" and not os.path.exists(_tmp30a)
+        # b) bloqueo persistente: devuelve False, no deja .tmp y el destino queda intacto
+        _fallos30["n"] = 0
+        _tmp30b = _dest30 + ".b.tmp"
+        with open(_tmp30b, "w", encoding="utf-8") as _f:
+            _f.write("otro")
+        _motor30.os.replace = lambda s_, d_: _replace_bloqueado30(s_, d_, 10 ** 6)
+        try:
+            _ok_b = _motor30._reemplazar_con_reintentos(_tmp30b, _dest30, espera=0.001)
+        finally:
+            _motor30.os.replace = _real_replace30
+        with open(_dest30, encoding="utf-8") as _f:
+            _cont_b = _f.read()
+        _b_ok = _ok_b is False and _cont_b == "nuevo" and not os.path.exists(_tmp30b)
+        res(_a_ok and _b_ok, "O30",
+            "contador.json: reintenta si esta bloqueado y no deja .tmp huerfanos",
+            "a=%r b=%r" % (_a_ok, _b_ok))
+    except Exception as _e30:
+        res(False, "O30", "contador.json: reintentos de os.replace", repr(_e30)[:200])
+
+    # O31: _escribir_atomico (nota de la boveda) con bloqueo breve y persistente
+    try:
+        import motor_escritura as _motor31
+        _dir31 = tempfile.mkdtemp(prefix="o31-")
+        _nota31 = os.path.join(_dir31, "nota.md")
+        with open(_nota31, "w", encoding="utf-8") as _f:
+            _f.write("anterior")
+        _real31 = os.replace
+        _n31 = {"n": 0, "max": 2}
+
+        def _bloq31(src, dst):
+            if _n31["n"] < _n31["max"]:
+                _n31["n"] += 1
+                raise PermissionError(13, "Obsidian la tiene abierta")
+            return _real31(src, dst)
+
+        _motor31.os.replace = _bloq31
+        try:
+            _motor31._escribir_atomico(_nota31, "nueva")
+            with open(_nota31, encoding="utf-8") as _f:
+                _a31 = _f.read() == "nueva"
+            _n31["n"], _n31["max"] = 0, 10 ** 6
+            _err31 = False
+            try:
+                _motor31._escribir_atomico(_nota31, "otra")
+            except OSError:
+                _err31 = True
+        finally:
+            _motor31.os.replace = _real31
+        with open(_nota31, encoding="utf-8") as _f:
+            _b31 = _err31 and _f.read() == "nueva"
+        _sin_tmp31 = [x for x in os.listdir(_dir31) if x.endswith(".tmp")] == []
+        res(_a31 and _b31 and _sin_tmp31, "O31",
+            "nota de la boveda: aguanta bloqueo breve; si persiste da error sin tocar la anterior",
+            "breve=%r persistente=%r sin_tmp=%r" % (_a31, _b31, _sin_tmp31))
+    except Exception as _e31:
+        res(False, "O31", "nota de la boveda con bloqueo", repr(_e31)[:200])
 
     # O13: matriz visible (guardada por idle; nunca roba el foco)
     if a.visible:

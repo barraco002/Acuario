@@ -17,10 +17,12 @@ Solo biblioteca estándar: corre con el Python del sistema, con LibreOffice CERR
 import argparse
 import datetime
 import json
+import re
 import os
 import shutil
 import subprocess
 import sys
+import urllib.parse
 import xml.etree.ElementTree as ET
 
 try:
@@ -105,7 +107,12 @@ def soffice_usa_perfil(user_dir):
     if salida is None:
         # No se pudo consultar (sin wmic ni PowerShell): ante la duda, se asume abierto.
         return True, ["no se pudo comprobar si LibreOffice está abierto (wmic y PowerShell fallaron)"]
-    padre = os.path.dirname(user_dir).replace("\\", "/").lower()
+    # Raiz del perfil (padre de 'user'), con / y en minusculas. Se parte a mano en vez de con
+    # os.path.dirname para que la ruta de Windows se lea igual en cualquier sistema (pruebas).
+    padre = user_dir.replace("\\", "/").rstrip("/").rsplit("/", 1)[0].lower() if user_dir else ""
+    # Limite de palabra como probar_restaurar.soffice_en: 'perfil' no casa con 'perfil-restaurar'
+    # (antes era un 'in' y daba falso "en uso" con el perfil de restaurar abierto).
+    patron = re.compile(re.escape(padre) + r"(?![-\w.])") if padre else None
     es_real = _es_real(user_dir)
     comandos = []
     for linea in salida.splitlines():
@@ -117,7 +124,10 @@ def soffice_usa_perfil(user_dir):
             # soffice de otro usuario o elevado: su línea de comando no se puede leer. Ante la duda, en uso.
             return True, comandos + ["(un soffice.bin sin línea de comando legible)"]
         c = cmd.replace("\\", "/").lower()
-        if (padre and padre in c) or (es_real and "userinstallation" not in c):
+        # La URL de UserInstallation llega codificada (%20 por espacio, %C3%AD por í): sin
+        # decodificarla, un perfil con espacios o acentos se daba por libre estando abierto.
+        c_dec = urllib.parse.unquote(c).lower()
+        if (patron and (patron.search(c) or patron.search(c_dec))) or (es_real and "userinstallation" not in c):
             return True, comandos
     return False, comandos
 

@@ -619,12 +619,16 @@ class Pildora:
             return
         if mt == self.ultimo_mtime:
             return
-        self.ultimo_mtime = mt
         try:
             with open(self.ruta_json, encoding="utf-8") as f:
-                self.datos = json.load(f)
+                datos = json.load(f)
         except Exception:
+            # Lectura a medias (os.replace del motor en curso, o bloqueo momentaneo en Windows):
+            # no se marca el mtime como leido, asi el siguiente tick lo reintenta. Antes se
+            # marcaba antes de leer y la pildora se quedaba con la cifra vieja hasta otro cambio.
             return
+        self.ultimo_mtime = mt
+        self.datos = datos
         self.refrescar_texto()
 
     # --- bucle --------------------------------------------------------------
