@@ -2,9 +2,9 @@
 #
 # En cada push (cualquier rama) y a mano (Actions › pruebas › Run workflow, o por la API):
 #   las pruebas que no necesitan LibreOffice, con el Python del sistema (lanzador, píldora, guardas, identidad).
-# A mano y marcando «clon»: experimento que instala LibreOffice en el runner, arma un perfil clon NUEVO y corre
-#   instalar_escritura, verificar, probar_avanzadas y probar_ui_guard. No es el clon de tu perfil real: sirve para
-#   cazar errores de código, no para dar por bueno tu perfil.
+# A mano y marcando «clon»: experimento que instala LibreOffice en el runner, arma un perfil clon desde cero
+#   (ajustes, tema, plantillas, idioma, autotextos, Escritura) y corre verificar, probar_avanzadas y probar_ui_guard.
+#   No es el clon de tu perfil real: sirve para cazar errores de código, no para dar por bueno tu perfil.
 # Nunca toca tu PC ni tu perfil: todo pasa en una máquina de GitHub que se borra al terminar. Repo público: sin costo.
 name: pruebas
 
@@ -88,7 +88,34 @@ jobs:
           New-Item -ItemType Junction -Path 'D:\LibreOffice' -Target $lo | Out-Null
           New-Item -ItemType Directory -Force 'D:\temp\lo-pruebas', 'D:\temp\boveda-nube', 'D:\temp\datos-nube' | Out-Null
           & 'D:\LibreOffice\program\soffice.exe' --version
-      - name: Instalar Escritura en el clon nuevo
+      # Arma un clon desde cero con los mismos pasos que tu perfil: ajustes, tema AQUARIUS, plantillas, idioma,
+      # autotextos y Escritura. Si un paso falla, los demás siguen, para ver todo en una sola corrida.
+      - name: Crear el perfil clon vacío
+        run: |
+          & 'D:\LibreOffice\program\soffice.exe' --headless --norestore --terminate_after_init '-env:UserInstallation=file:///D:/temp/lo-pruebas/perfil'
+          Start-Sleep 5
+          Get-ChildItem D:\temp\lo-pruebas\perfil\user | Select-Object -First 10 Name
+      - name: Ajustes
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe mejoras\aplicar_ajustes.py --perfil clon
+      - name: Tema AQUARIUS
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe aplicar_tema.py --perfil D:\temp\lo-pruebas\perfil\user
+      - name: Plantillas
+        continue-on-error: true
+        run: |
+          D:\LibreOffice\program\python.exe crear_plantilla.py --perfil clon --tema aquarius --fijar-por-defecto
+          D:\LibreOffice\program\python.exe mejoras\crear_plantilla_apa.py --perfil clon
+          D:\LibreOffice\program\python.exe mejoras\crear_plantilla_manuscrito.py --perfil clon
+          D:\LibreOffice\program\python.exe mejoras\crear_plantilla_judicial.py --perfil clon
+      - name: Idioma
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe mejoras\aplicar_idioma.py --perfil clon --forzar --sin-pruebas
+      - name: Autotextos
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe mejoras\aplicar_autotexto_escritura.py --perfil clon
+      - name: Instalar Escritura
+        continue-on-error: true
         run: D:\LibreOffice\program\python.exe mejoras\instalar_escritura.py --perfil clon --boveda D:\temp\boveda-nube --datos D:\temp\datos-nube
       - name: verificar.py
         if: always()
