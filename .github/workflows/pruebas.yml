@@ -42,29 +42,29 @@ jobs:
       - name: Correr
         env: { PYTHONIOENCODING: utf-8, PYTHONUTF8: '1' }
         run: |
+          # Cada prueba con los códigos que necesitan LibreOffice o un perfil real: en la nube no aplican y no cuentan.
           $pruebas = @(
-            @('herramientas\probar_lanzador.py'),
-            @('herramientas\probar_overlay.py'),
-            @('herramientas\rendimiento.py', '--sonda-guardas'),
-            @('herramientas\probar_aquarius.py')
+            @{ args = @('herramientas\probar_lanzador.py'); fuera = 'L09[ab]'; por = 'L09a-b piden un perfil real de LibreOffice' },
+            @{ args = @('herramientas\probar_overlay.py'); fuera = $null },
+            @{ args = @('herramientas\rendimiento.py', '--sonda-guardas'); fuera = $null },
+            @{ args = @('herramientas\probar_aquarius.py'); fuera = 'AQ0[789]'; por = 'AQ07-09 piden el clon instalado' }
           )
-          $resumen = @('### Acuario · pruebas sin LibreOffice · ' + (git rev-parse --short HEAD), '', '| Prueba | FAIL |', '|---|---|')
+          $resumen = @('### Acuario · pruebas sin LibreOffice · ' + (git rev-parse --short HEAD), '', '| Prueba | FAIL | Nota |', '|---|---|---|')
           $mal = 0
           foreach ($p in $pruebas) {
-            if (-not (Test-Path $p[0])) { $resumen += "| $($p -join ' ') | no existe en esta rama |"; continue }
-            "::group::$($p -join ' ')"
-            & python @p 2>&1 | Tee-Object -Variable salida
+            $nombre = $p.args -join ' '
+            if (-not (Test-Path $p.args[0])) { $resumen += "| $nombre | - | no existe en esta rama |"; continue }
+            "::group::$nombre"
+            & python @($p.args) 2>&1 | Tee-Object -Variable salida
             $code = $LASTEXITCODE
             "::endgroup::"
-            # probar_aquarius mira el clon (AQ07-AQ09): sin LibreOffice esos tres no aplican y no cuentan.
-            if ($p[0] -like '*probar_aquarius*') {
-              $fallos = @($salida | Select-String -Pattern '^FAIL' | Where-Object { $_.Line -notmatch 'AQ0[789]' }).Count
-              $resumen += "| $($p -join ' ') | $fallos (sin contar AQ07-AQ09, que necesitan el clon) |"
-              $mal += $fallos
-            } else {
-              $resumen += "| $($p -join ' ') | $code |"
-              if ($code -ne 0) { $mal++ ; $salida | Select-String -Pattern 'FAIL' | ForEach-Object { "::error::$($p[0]): $($_.Line)" } }
-            }
+            $todas = @($salida | ForEach-Object { "$_" } | Where-Object { $_ -match '^\s*FAIL\s+[A-Z]+\d' })
+            $lineas = if ($p.fuera) { @($todas | Where-Object { $_ -notmatch "FAIL\s+$($p.fuera)\b" }) } else { $todas }
+            # Si el script murió sin listar fallos (por ejemplo un error de Python), cuenta su código de salida.
+            $fallos = if ($todas.Count -eq 0 -and $code -ne 0) { $code } else { $lineas.Count }
+            $resumen += "| $nombre | $fallos | $($p.por) |"
+            $lineas | ForEach-Object { "::error::$($p.args[0]): $_" }
+            if ($fallos -ne 0) { $mal++ }
           }
           $resumen | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
           exit [int]($mal -ne 0)
