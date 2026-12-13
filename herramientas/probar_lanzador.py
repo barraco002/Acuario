@@ -383,6 +383,57 @@ def main():
         "buscar_python: sys.executable (el interprete que ya corre el lanzador) es el primer candidato",
         "elegido=%r sys.executable=%r" % (elegido, sys.executable))
 
+    # ---------------- L13 (depuracion 2026-12-13): verificar-ui EN PROCESO, sin lanzar otro Python ----------------
+    # Por defecto el lanzador ya no arranca un segundo interprete solo para leer la UI:
+    # carga mejoras/ui_guard.py de SU base y llama a verificar() directamente. Se prueba con
+    # un ui_guard falso en una base temporal y subprocess.run saboteado (si alguien lo usa, falla).
+    def _base_con_guard_falso(cuerpo):
+        tmp = tempfile.mkdtemp(prefix="l13-base-")
+        os.makedirs(os.path.join(tmp, "mejoras"))
+        with open(os.path.join(tmp, "mejoras", "ui_guard.py"), "w", encoding="utf-8") as f:
+            f.write("def cargar_manifest():\n    return {}\n"
+                    "def resolver_perfil(arg):\n    return 'PERFIL:' + str(arg)\n" + cuerpo)
+        return tmp
+
+    casos13 = [
+        ("L13a", "UI limpia en proceso -> exit 0, sin reparar",
+         "def verificar(user_dir, man=None):\n    return (['OK x'], 0)\n", 0, "omitida", 0),
+        ("L13b", "Deriva en proceso -> exit 2 y repara una vez",
+         "def verificar(user_dir, man=None):\n    return (['DRIFT x'] * 3, 3)\n", 2, 0, 1),
+        ("L13c", "ui_guard que revienta -> falla cerrada (None), sin reparar, arranca igual",
+         "def verificar(user_dir, man=None):\n    raise ValueError('xcu roto')\n", None, "omitida", 0),
+    ]
+    run_original = subprocess.run
+    for tid, desc, cuerpo, rc_esp, rep_esp, n_rep_esp in casos13:
+        base13 = _base_con_guard_falso(cuerpo)
+        llamadas_sub = []
+
+        def _sabotaje(*a, **k):
+            llamadas_sub.append(a)
+            raise AssertionError("subprocess.run usado en verificar en proceso")
+
+        f_rep = Falso([(0, "")])
+        f_lanz = Falso()
+        logs13 = []
+        try:
+            subprocess.run = _sabotaje
+            lanz = L.Lanzador(base=base13, detectar_fn=lambda: "cerrado",
+                              buscar_python_fn=lambda: sys.executable,
+                              ruta_soffice_fn=lambda: "soffice.bin",
+                              correr_reparar=f_rep, lanzar_fn=f_lanz,
+                              registrar_fn=logs13.append)
+            dec = lanz.ejecutar([])
+            ok = (dec["verificacion"] == rc_esp and dec["reparacion"] == rep_esp
+                  and len(f_rep.llamadas) == n_rep_esp and dec["arranque"] is True
+                  and not llamadas_sub)
+            det = "dec=%r reparar=%d subprocess=%d logs=%r" % (dec, len(f_rep.llamadas), len(llamadas_sub), logs13)
+        except Exception as exc:
+            ok, det = False, "ERROR %r" % (exc,)
+        finally:
+            subprocess.run = run_original
+            shutil.rmtree(base13, ignore_errors=True)
+        res(ok, tid, desc, det)
+
     print("Resumen lanzador: %d FAIL" % fallos)
     return fallos
 

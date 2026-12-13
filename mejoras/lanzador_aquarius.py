@@ -11,7 +11,8 @@ Decision (verify-before-repair):
     (indeterminado): NO se verifica para escribir ni se repara; se reenvian
     los archivos a la instancia existente. Registro:
     «soffice ya abierto/indeterminado: sin reparar».
-  * Frio: primero verificar-ui (solo lectura).
+  * Frio: primero verificar-ui (solo lectura), en el mismo proceso del
+    lanzador (sin abrir otro Python; depuracion 2026-12-13).
       - exit 0 (UI limpia): arranca SIN reparar (sin reescribir XCU, sin
         respaldo nuevo en respaldos\\ui y sin retirar el .pack).
       - exit 2/3/otro (deriva): repara UNA vez (el guardian re-comprueba su
@@ -25,6 +26,7 @@ Decision (verify-before-repair):
     partiria la ruta (fix round 1, ver entrecomillar/linea_cmd_start).
 """
 import datetime
+import importlib.util
 import os
 import subprocess
 import sys
@@ -134,6 +136,26 @@ def _correr_ui_guard(cmd):
     return r.returncode, (r.stdout or "") + (r.stderr or "")
 
 
+def verificar_en_proceso(ui_guard_path, perfil="real"):
+    """verificar-ui SIN lanzar otro interprete (depuracion 2026-12-13).
+
+    Antes, cada arranque en frio abria un segundo Python solo para leer el XCU
+    y los dos XML de barras. ui_guard es solo biblioteca estandar y el lanzador
+    ya corre en un Python (normalmente el mismo D:\\LibreOffice\\program\\python.exe
+    que se usaba para el subproceso), asi que se carga ese archivo y se llama a
+    verificar() directamente: mismo resultado, un arranque de interprete menos.
+    Devuelve (0 limpio | 2 con deriva, texto) o (None, detalle) si algo falla
+    (falla cerrada: el llamante NO repara)."""
+    try:
+        spec = importlib.util.spec_from_file_location("ui_guard_lanzador", ui_guard_path)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        filas, derivas = mod.verificar(mod.resolver_perfil(perfil), mod.cargar_manifest())
+    except Exception as exc:
+        return None, "%s: %s" % (type(exc).__name__, exc)
+    return (0 if derivas == 0 else 2), "\n".join(filas)
+
+
 def _lanzar_real(cmd, timeout=60):
     # No subprocess.run(lista): eso pasa por list2cmdline y dejaria desnudos
     # los metacaracteres de cmd (&, ^…). Se ejecuta la cadena forzada.
@@ -159,7 +181,7 @@ class Lanzador:
         self.detectar_fn = detectar_fn or detectar_soffice
         self.buscar_python_fn = buscar_python_fn or buscar_python
         self.ruta_soffice_fn = ruta_soffice_fn or ruta_soffice
-        self.correr_verificar = correr_verificar or _correr_ui_guard
+        self.correr_verificar = correr_verificar or self._verificar_en_proceso
         self.correr_reparar = correr_reparar or _correr_ui_guard
         self.lanzar_fn = lanzar_fn or _lanzar_real
         self.registrar_fn = registrar_fn or self._registrar_a_log
@@ -184,6 +206,11 @@ class Lanzador:
 
     def registrar(self, linea):
         self.registrar_fn(linea)
+
+    def _verificar_en_proceso(self, _cmd):
+        # Mismo contrato que _correr_ui_guard (recibe el comando, devuelve (exit, salida)),
+        # pero sin subproceso: lee la UI con el ui_guard de ESTA base.
+        return verificar_en_proceso(self.ui_guard_path)
 
     # -- comandos
     def comando_verificar(self, py):
