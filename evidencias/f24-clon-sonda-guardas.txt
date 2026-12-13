@@ -1,0 +1,21 @@
+PASS S0 wmic sano -> PID por wmic 
+PASS S0b wmic sano -> clon en uso por wmic 
+PASS S1 wmic ausente -> CIM da el PID 
+PASS S1b wmic ausente -> clon en uso 
+PASS S2 comando ilegible -> clon en uso 
+PASS S2b comando ilegible -> real en uso 
+PASS S2c comando ilegible -> probar_restaurar.soffice_en 
+PASS S3 solo clon -> clon en uso 
+PASS S3b solo clon -> real libre 
+PASS S3c solo clon -> soffice_en(clon) 
+PASS S3d solo clon -> soffice_en(perfil-restaurar) libre (sin falso positivo por prefijo) 
+PASS S3e solo real (sin UserInstallation) -> real en uso 
+PASS S3f solo real -> clon libre 
+PASS S4 fallo total -> procesos_soffice() is None 
+PASS S4b fallo total -> clon en uso (fail-closed) 
+PASS S4c fallo total -> soffice_en True (fail-closed) 
+PASS S4d fallo total -> pid_soffice_bin aborta (SystemExit) 
+PASS S4e memoria_kb(None) aborta (SystemExit, nunca 0) 
+PASS S5 args EXACTOS wmic/CIM (lista+timeout) 
+PASS S5b ramas ejercidas wmic-procesos/wmic-ui/cim-procesos/cim-ui vistas=['cim-procesos', 'cim-ui', 'wmic-procesos', 'wmic-ui']
+sonda-guardas: 0 FAIL

@@ -1,0 +1,8 @@
+Perfil: real (C:\Users\Joseph\AppData\Roaming\LibreOffice\4) | soffice.bin abierto: NO
+OK        Estado de .lock consistente
+OK        Sin archivos .tmp de 0 bytes en user\
+OK        Sin marcas de Modo Seguro
+OK        crash\dump.ini sin volcado pendiente
+OK        registrymodifications.xcu es XML v├ílido (281 KB)
+AVISO     327 temporal(es) pendiente(s) en TEMP (lo-obs-open-=327); el m├ís antiguo tiene 4.8 d├¡as
+Resumen salud: 1 aviso(s)

@@ -1,0 +1,6 @@
+PASS  A38  Con Writer abierto, reparar-ui aborta (exit 3) sin tocar el XCU  -> exit=3 xcu_intacto=True
+PASS  A37  Tras la pisada, verificar-ui devuelve exit 2 y lista las derivas  -> exit=2 drifts=8
+PASS  A37  reparar-ui restaura la UI y la verificacion final da 0 derivas  -> reparar=0 verificar=0
+PASS  A37  El sandbox reparado abre en Writer con obsidiana + Sifr Dark + formato oculto no contextual y sin reglas  -> esquema='Dark Castle' estilo='sifr_dark_svg' txtV=False txtCS=False rulers=False
+PASS  A37  Tras la sesion de Writer, verificar-ui sigue en 0 (el XCU reescrito se conserva)  -> exit=0
+Resumen ui_guard: 0 FAIL

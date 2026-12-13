@@ -1,0 +1,14 @@
+﻿Archivo: D:\temp\lo-pruebas\docs\apa-prueba.pdf | paginas: 3 | tamano(s) en pt: [(595, 842)]
+Fuentes: TimesNewRomanPS-BoldMT, TimesNewRomanPS-ItalicMT, TimesNewRomanPSMT
+  pag 1: 8 lineas; primera: '1'
+  pag 2: 6 lineas; primera: '2'
+  pag 3: 6 lineas; primera: '3'
+PASS     P01   Pagina A4 (595 x 842 pt)
+PASS     P02   Fuente Times New Roman en el cuerpo
+PASS     P03   Tamano 12 pt en el cuerpo
+PASS     P04   Numero de pagina arriba a la derecha en todas las paginas
+PASS     P05   Primera linea de parrafo en x = 108 pt (sangria 1,27 cm)
+PASS     P06   Lineas siguientes en x = 72 pt (1 parrafo(s) de varias lineas)
+PASS     P07   Interlineado de 27 a 28 pt (doble espacio)
+PASS     P08   Referencias con sangria francesa (2.a linea en x = 108 pt; 2 entrada(s))
+FAIL: 0

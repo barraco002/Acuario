@@ -1,0 +1,12 @@
+﻿tildes: 354 nuevas en D:\temp\lo-pruebas\perfil\user\autocorr\acor_es-PE.dat (2744 entradas en total)
+diccionario: 33 palabras en D:\temp\lo-pruebas\perfil\user\wordbook\escritura.dic
+autotexto: 30 entradas en mytexts*2
+PASS  L01   Palabras del diccionario personal válidas (33)
+PASS  L02   Autocorrección: sotano -> sótano, cadaver -> cadáver  -> Mi sótano tiene un cadáver y después vino. Después vino. Pero esta mas el si no.
+PASS  L03   despues -> después  -> Mi sótano tiene un cadáver y después vino. Después vino. Pero esta mas el si no.
+PASS  L04   Despues (mayúscula inicial) -> Después  -> Mi sótano tiene un cadáver y después vino. Después vino. Pero esta mas el si no.
+PASS  L05   esta, mas, el y si no cambian  -> Mi sótano tiene un cadáver y después vino. Después vino. Pero esta mas el si no.
+PASS  L06   Autotextos en el grupo mytexts*2 (30)
+PASS  L07   F3 (.uno:ExpandGlossary) expande 'a594cpc'  -> Según la artículo 594 del Código Procesal Civil
+registro: D:\Claude\libreoffice-dark-castle\datos\aplicado-idioma-clon.json
+FAIL: 0

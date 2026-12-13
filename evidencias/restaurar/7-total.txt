@@ -1,0 +1,6 @@
+Esto devuelve TODO el perfil de LibreOffice a como estaba el 05/12/2026 a las 03:21, antes de las mejoras (con el tema Dark Castle).
+Se pierde lo que cambió después: la lista de documentos recientes, los ajustes que hayas tocado, las palabras que agregaste al diccionario y las plantillas o macros nuevas.
+No se tocan las copias de seguridad de tus documentos ni los datos de recuperación (carpeta user\backup).
+Antes se guarda una copia del perfil actual, por si quieres volver atrás.
+Copia del perfil actual: D:\temp\lo-pruebas\respaldos-prueba\perfil-20261208-131357-antes-de-restaurar
+Listo: el perfil volvió al respaldo.

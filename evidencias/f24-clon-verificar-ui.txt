@@ -1,0 +1,27 @@
+Perfil: D:\temp\lo-pruebas\perfil\user
+OK     ColorScheme CurrentColorScheme         = Dark Castle
+OK     Misc SymbolStyle                       = sifr_dark_svg
+OK     Appearance LibreOfficeTheme            = 1
+OK     Appearance ApplicationAppearance       = 2
+OK     Window ShowRulers                      = false
+OK     Window HorizontalRuler                 = false
+OK     Window VerticalRuler                   = false
+OK     10336'] Visible                        = false
+OK     ColorScheme[Dark Castle] DocColor.Color = 1315862
+OK     ColorScheme[Dark Castle] AppBackground.Color = 1315862
+OK     ColorScheme[Dark Castle] FontColor.Color = 16766336
+OK     ColorScheme[Dark Castle] DocBoundaries.Color = 1973796
+OK     ColorScheme[Dark Castle] Shadow.Color  = 1315862
+OK     ColorScheme[Dark Castle] Shadow.IsVisible = false
+OK     ColorScheme[Dark Castle] Links.IsVisible = true
+OK     ColorScheme[Dark Castle] LinksVisited.IsVisible = true
+OK     WindowState standardbar Visible        = true
+OK     WindowState standardbar Docked         = true
+OK     WindowState textobjectbar Visible      = false
+OK     WindowState textobjectbar ContextSensitive = false
+OK     WindowState formattingobjectbar Visible = false
+OK     WindowState sidebar Visible            = false
+OK     Views swriter/10336 Data token (H=oculto) = V2,H,
+OK      standardbar.xml              -> exactamente 8 controles (4 de escritura + 4 esenciales), 1 separador
+OK      menubar.xml                 -> submenu Escritura con las 10 funciones requeridas
+Resultado: 0 deriva(s)

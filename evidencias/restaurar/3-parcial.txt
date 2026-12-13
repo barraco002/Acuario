@@ -1,0 +1,38 @@
+Copia del perfil actual: D:\temp\lo-pruebas\respaldos-prueba\perfil-20261208-131333-antes-de-restaurar
+1/5 Biblioteca Escritura: menú, atajos y barra...
+desinstalado: 11 atajos, 1 menu(s), barra si estaba, motor_py=True y biblioteca Escritura
+nota: se conserva D:\Claude\libreoffice-dark-castle\datos (registro-sprints.csv, respaldos-notas, exportaciones) y tus plantillas; borralo a mano si ya no lo quieres
+2/5 Ajustes de la Fase 1...
+IGUAL     Enabled                              = True
+CAMBIO    TimeIntervall                        2 -> 10
+CAMBIO    UserAutoSaveEnabled                  True -> False
+IGUAL     CreateBackup                         = True
+CAMBIO    WarnAlienFormat                      False -> True
+CAMBIO    Steps                                500 -> 100
+CAMBIO    PickListSize                         50 -> 25
+CAMBIO    ShowTipOfTheDay                      False -> True
+CAMBIO    ShowDonation                         False -> True
+CAMBIO    MacroRecorderMode                    True -> False
+CAMBIO    ViewPDFAfterExport                   True -> False
+CAMBIO    TextBoundaries                       False -> True
+CAMBIO    ShowOutlineContentVisibilityButton   True -> False
+CAMBIO    SmoothScroll                         True -> False
+CAMBIO    CharBackgroundToHighlighting         True -> False
+IGUAL     ReplaceDoubleQuote                   = True
+CAMBIO    DoubleQuoteAtStart                   171 -> None
+CAMBIO    DoubleQuoteAtEnd                     187 -> None
+Listo (valores de fabrica).
+3/5 Tildes, diccionario personal y autotextos...
+tildes: quitadas 732 entradas
+diccionario: quitado escritura.dic
+autotexto: quitadas 30 entradas
+registro: D:\temp\lo-pruebas\aplicado-idioma-restaurar.json
+FAIL: 0
+4/5 Plantillas...
+   Borrada: Trabajo académico APA 7.ott
+   Borrada: Manuscrito literario.ott
+   Borrada: Escrito judicial.ott
+   Dark Castle.ott vuelve a su versión de antes de las mejoras.
+5/5 Colores del tema Dark Castle...
+   El esquema vuelve a sus colores de antes de las mejoras (también los de los autores).
+Listo: se quitaron las mejoras y el tema Dark Castle quedó como antes de ellas.

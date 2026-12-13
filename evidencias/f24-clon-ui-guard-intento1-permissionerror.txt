@@ -1,0 +1,23 @@
+PASS  F2.2c  generar_standardbar_xml(manifiesto) da los 1218 bytes historicos (equivalencia con el generador retirado)  -> sha256=261d1847550d83320b7bf96a8c16c740d3abccc0b6c3e36d5897b1213bf6511e len=1218
+PASS  F2.2b  sin fallos: crea nodos, escribe las 3 propiedades y confirma una vez  -> n=3 fallos=[] commits=1
+PASS  F2.2b  un setPropertyValue fallido se reune con nombre, no detiene lo demas y exigir eleva SystemExit  -> n=2 fallos=['u/uno.Docked: fallo simulado en Docked'] eleva=True
+PASS  F2.2b  fallos de hasByName y de commitChanges tambien se reunen con nombre  -> n=1 fallos=['u/uno (hasByName): hasByName simulado u/uno', 'commitChanges: commit simulado']
+PASS  F2.2b  un insertByName fallido se reune con nombre y lo demas se escribe  -> n=2 fallos=['u/dos (insertByName): insert simulado u/dos']
+PASS  F2.2b  restaurar fabrica (crear_si_falta=False): nodo ausente se salta sin fallo (rige el valor de fabrica)  -> n=2 fallos=[]
+python.exe : Traceback (most recent call last):
+En línea: 1 Carácter: 1
++ & "D:\LibreOffice\program\python.exe" herramientas\probar_ui_guard.py ...
++ ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+    + CategoryInfo          : NotSpecified: (Traceback (most recent call last)::String) [], RemoteException
+    + FullyQualifiedErrorId : NativeCommandError
+ 
+  File "D:\dsh-home\.local\share\opencode\worktree\c1dd07\aquarius\herramientas\probar_ui_guard.py", line 255, in 
+<module>
+    sys.exit(main())
+             ~~~~^^
+  File "D:\dsh-home\.local\share\opencode\worktree\c1dd07\aquarius\herramientas\probar_ui_guard.py", line 160, in main
+    despues = huella(xcu_clon)
+  File "D:\dsh-home\.local\share\opencode\worktree\c1dd07\aquarius\herramientas\probar_ui_guard.py", line 42, in huella
+    return hashlib.sha256(open(ruta, "rb").read()).hexdigest()
+                          ~~~~^^^^^^^^^^^^
+PermissionError: [Errno 13] Permission denied: 'D:\\temp\\lo-pruebas\\perfil\\user\\registrymodifications.xcu'

@@ -1,0 +1,74 @@
+Par                                    Color     Fondo      Ratio   Min  Estado
+Texto de ventana                       #DADADA   #141416    13.16   4.5  OK
+Texto de boton                         #DADADA   #292929    10.41   4.5  OK
+Texto de menu                          #DADADA   #1A1A1A    12.45   4.5  OK
+Texto de la barra de menus             #DADADA   #141416    13.16   4.5  OK
+Menu resaltado                         #FF8040   #292929     5.83   4.5  OK
+Barra de menus resaltada               #FF8040   #292929     5.83   4.5  OK
+Texto activo                           #FFD580   #292929    10.45   4.5  OK
+Texto inactivo                         #9C9C9C   #141416     6.70   4.5  OK
+Seleccion en listas y pestanas         #FFFFFF   #AD4800     5.67   4.5  OK
+Documento: texto                       #FFD580   #141416    13.21   4.5  OK
+Documento: Titulo 1                    #BAE67E   #141416    12.89   4.5  OK
+Documento: Titulos 2 a 6               #FF000F   #141416     4.61   4.5  OK
+Documento: enfasis                     #4DBCED   #141416     8.53   4.5  OK
+Documento: enlaces                     #FF8040   #141416     7.37   4.5  OK
+Calc: texto                            #FFD580   #141416    13.21   4.5  OK
+Calc: valores                          #4DBCED   #141416     8.53   4.5  OK
+Calc: formulas                         #BAE67E   #141416    12.89   4.5  OK
+Ortografia                             #EF6B73   #141416     6.15   3.0  OK
+Gramatica                              #4DBCED   #141416     8.53   3.0  OK
+Marcas de formato                      #636363   #141416     3.06   3.0  OK
+Saltos de pagina (Writer)              #636363   #141416     3.06   3.0  OK
+Limites de tablas                      #666666   #141416     3.20   3.0  OK
+Limites de secciones                   #666666   #141416     3.20   3.0  OK
+Cuadricula de texto (Writer)           #666666   #141416     3.20   3.0  OK
+Rejilla de Calc                        #666666   #141416     3.20   3.0  OK
+Saltos de pagina (Calc)                #636363   #141416     3.06   3.0  OK
+Saltos de pagina automaticos (Calc)    #636363   #141416     3.06   3.0  OK
+Cuadricula de Draw                     #636363   #141416     3.06   3.0  OK
+Tema claro: titulo 1                   #2D6A1E   #FFFFFF     6.58   4.5  OK
+Tema claro: titulos 2 a 6 (texto grande) #A8000A   #FFFFFF     7.87   3.0  OK
+Tema claro: enfasis                    #0B5E8A   #FFFFFF     7.04   4.5  OK
+Texto deshabilitado (ventana)          #8A8A8A   #141416     5.33   4.5  OK
+Texto deshabilitado (app)              #8A8A8A   #141416     5.33   4.5  OK
+Enlaces visitados                      #FF8040   #141416     7.37   4.5  OK
+Cursor/foco de celda Calc              #FF8040   #141416     7.37   3.0  OK
+Detective de Calc                      #4DBCED   #141416     8.53   3.0  OK
+Error del detective Calc               #EF6B73   #141416     6.15   3.0  OK
+Referencias Calc                       #FF8040   #141416     7.37   3.0  OK
+Comentarios Calc (borde)               #FF8040   #141416     7.37   3.0  OK
+Saltos manuales Calc                   #FF8040   #141416     7.37   3.0  OK
+Solape de texto Calc                   #EF6B73   #141416     6.15   3.0  OK
+Marcas inteligentes                    #FF8040   #141416     7.37   3.0  OK
+Cursor directo Writer                  #FF8040   #141416     7.37   3.0  OK
+Marca encabezado/pie Writer            #FF8040   #141416     7.37   3.0  OK
+Borde activo (indicador)               #FF8040   #141416     7.37   3.0  OK
+Autor 1: texto                         #FFD580   #3B4E63     6.14   4.5  OK
+Autor 1: nombre y fecha                #FFFFFF   #63768B     4.67   4.5  OK
+Autor 1: linea de anclaje              #8B9EB3   #141416     6.69   3.0  OK
+Autor 2: texto                         #FFD580   #862D2D     6.21   4.5  OK
+Autor 2: nombre y fecha                #FFFFFF   #AE5555     4.96   4.5  OK
+Autor 2: linea de anclaje              #D67D7D   #141416     6.21   3.0  OK
+Autor 3: texto                         #FFD580   #305016     6.60   4.5  OK
+Autor 3: nombre y fecha                #FFFFFF   #58783E     5.03   4.5  OK
+Autor 3: linea de anclaje              #80A066   #141416     6.25   3.0  OK
+Autor 4: texto                         #FFD580   #7E3500     6.29   4.5  OK
+Autor 4: nombre y fecha                #FFFFFF   #A65D25     4.98   4.5  OK
+Autor 4: linea de anclaje              #CE854D   #141416     6.21   3.0  OK
+Autor 5: texto                         #FFD580   #460925    11.37   4.5  OK
+Autor 5: nombre y fecha                #FFFFFF   #6E314D     9.50   4.5  OK
+Autor 5: linea de anclaje              #965975   #141416     3.49   3.0  OK
+Autor 6: texto                         #FFD580   #3E4E00     6.57   4.5  OK
+Autor 6: nombre y fecha                #FFFFFF   #667608     5.05   4.5  OK
+Autor 6: linea de anclaje              #8E9E30   #141416     6.21   3.0  OK
+Autor 7: texto                         #FFD580   #6F2900     7.57   4.5  OK
+Autor 7: nombre y fecha                #FFFFFF   #975118     5.99   4.5  OK
+Autor 7: linea de anclaje              #BF7940   #141416     5.28   3.0  OK
+Autor 8: texto                         #FFD580   #1A2F70     8.95   4.5  OK
+Autor 8: nombre y fecha                #FFFFFF   #425798     6.89   4.5  OK
+Autor 8: linea de anclaje              #6A7FC0   #141416     4.74   3.0  OK
+Autor 9: texto                         #FFD580   #005353     6.38   4.5  OK
+Autor 9: nombre y fecha                #FFFFFF   #277B7B     4.99   4.5  OK
+Autor 9: linea de anclaje              #4FA3A3   #141416     6.22   3.0  OK
+Pares bajos: 0 | Omitidos: 0

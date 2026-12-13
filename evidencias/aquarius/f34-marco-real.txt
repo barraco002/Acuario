@@ -1,0 +1,108 @@
+﻿# F3.4 marco real overlay (saneado): clase, dueno0, pid_match(pill pid en pythonw), titulo_es_writer, fg relaciones, ancho/alto, anclada_cerca bool. Sin titulos/HWND/rutas. NOTA: corrida v1 invalidada (tipo F34Win no compilaba: campos vacios); evidencia valida = corrida v2.
+[pill-on-normal] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[concentracion-pill] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[tras-salir-concentracion] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-frente] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-B-frente(pill debe ocultarse)] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-frente-de-nuevo] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[otra-app-frente] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-tras-otra-app] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-minimizado] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-restaurado] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-movido] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-redimensionado] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[calc-frente] writer titulo_es_writer=False clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[centro-inicio] no aparecio ventana titulo exacto LibreOffice
+[writer-A-tras-calc-inicio] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[dialogo-opciones-frente] writer titulo_es_writer=False clase=SALSUBFRAME dueno0=False visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-tras-dialogo] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[clic-pill] sin pilloda visible
+[A-cerrado-pill-reancla-B] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[dialogo .uno:FontDialog] clase=SALSUBFRAME dueno0=False -> CAP OK dialogo-tipografia-1440x900.png
+[dialogo .uno:HelpAbout] no aparecio ventana nueva en 25s
+[dialogo .uno:HelpIndex] clase=SALSUBFRAME dueno0=False -> CAP OK dialogo-ayuda-indice-1440x900.png
+[pill-on-normal] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[concentracion-pill] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[tras-salir-concentracion] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-frente] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-B-frente(pill debe ocultarse)] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-frente-de-nuevo] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[otra-app-frente] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-tras-otra-app] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-minimizado(oculta, identidad retenida)] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-restaurado] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-movido] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-redimensionado] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[calc-frente] writer titulo_es_writer=False clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-tras-calc] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[centro-inicio] no aparecio en marco de B
+[writer-A-tras-inicio] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[dialogo-opciones-frente] writer titulo_es_writer=False clase=SALSUBFRAME dueno0=False visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-tras-dialogo] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[clic-pill] sin pilloda visible
+[A-cerrado-pill-reancla-B] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[dialogo HelpAbout] sin ventana nueva en 30s (2o intento)
+# --- corrida v4 2026-12-13 01:20 separador bullet corregido ---
+[pill-on-normal] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[concentracion-pill] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[tras-salir-concentracion] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[writer-A-frente] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[writer-B-frente(pill debe ocultarse)] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=False fg_es_pill=False
+[writer-A-frente-de-nuevo] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[otra-app-frente] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[writer-A-tras-otra-app] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[writer-A-minimizado(oculta, identidad retenida)] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[writer-A-restaurado] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[writer-A-movido] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[writer-A-redimensionado] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[calc-frente] writer titulo_es_writer=False clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=95 alto=31 anclada_cerca_writer=False fg_es_pill=False
+[writer-A-tras-calc] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[dialogo-opciones-frente] writer titulo_es_writer=False clase=SALSUBFRAME dueno0=False visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=95 alto=31 anclada_cerca_writer=False fg_es_pill=False
+[writer-A-tras-dialogo] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[clic-pill] fg_antes_es_writer=True fg_despues_es_writer=True fg_despues_es_pill=False
+[clic-pill] rect_antes x rect_despues x visible=True
+[pill-tras-clic] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[pill-tras-clic-fila] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[clic-fila] rect_despues x visible=True
+[A-cerrado-pill-reancla-B] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill=ausente
+[centro-inicio] sin ventana titulo exacto tras cerrar B
+[dialogo HelpAbout] sin ventana nueva en 20s (dispatch de marco Writer)
+[menu-popup] sin ventana popup nueva tras Alt+F
+# --- sonda v5 2026-12-13 01:24 ---
+[pill-on-normal] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[otra-app-frente] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[writer-A-tras-otra-app] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[writer-A-minimizado(oculta, identidad retenida)] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=True fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False iconica=False ancho=35 alto=31 anclada_cerca_writer=False fg_es_pill=True
+[writer-A-restaurado] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[clic-pill] fg_antes_es_writer=True fg_despues_es_writer=True fg_despues_es_pill=False
+[pill-popup] sin ventana nueva del proceso pill tras el clic
+[pill-tras-clic] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[pill-tras-clic-fila] writer titulo_es_writer=True clase=SALFRAME dueno0=True visible=True iconica=False fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True iconica=False ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+# --- sonda v6 2026-12-13 01:26 ---
+[asentada] writer fg_es_writer=True iconica=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=True ancho=95 alto=31 fg_es_pill=False
+[otra-app-frente-asentada] writer fg_es_writer=True iconica=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=True ancho=95 alto=31 fg_es_pill=False
+[writer-A-tras-otra-app] writer fg_es_writer=True iconica=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=True ancho=95 alto=31 fg_es_pill=False
+[clic-post] rect_antes=95x31 rect_despues=95x31 visible=True fg_writer=True
+[pill-tras-clic-post] writer fg_es_writer=True iconica=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=True ancho=95 alto=31 fg_es_pill=False
+[clic-sendinput] rect_despues=95x31 fg_writer=True
+# --- fix round 1 foco 2026-12-13 01:36 ---
+[arranque +0.3s] fg=pill pill_visible=False pill_size=35x31
+[arranque +2.3s] fg=pill pill_visible=False pill_size=35x31
+[arranque +20s] fg=pill pill_visible=False pill_size=35x31
+[asentada-tras-arranque] writer fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[concentracion-pill-asentada] writer fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[tras-salir-concentracion] writer fg_es_writer=True | pill=ausente
+# --- fix round 1 foco 2026-12-13 01:42 ---
+[arranque +0.3s] fg=pill pill_visible=False pill_size=35x31
+[arranque +2.3s] fg=pill pill_visible=False pill_size=35x31
+[arranque +20s] fg=pill pill_visible=False pill_size=35x31
+[asentada-tras-arranque] writer fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[concentracion-pill-asentada] writer fg_es_writer=False | pill clase=TkTopLevel dueno0=True pid_match=True visible=False ancho=35 alto=31 anclada_cerca_writer=True fg_es_pill=True
+[tras-salir-concentracion] writer fg_es_writer=True | pill=ausente
+# --- fix round 1 foco 2026-12-13 01:43 ---
+[arranque +0.3s] fg=writer pill_visible=True pill_size=95x31
+[arranque +2.3s] fg=writer pill_visible=True pill_size=95x31
+[arranque +20s] fg=writer pill_visible=True pill_size=95x31
+[asentada-tras-arranque] writer fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[concentracion-pill-asentada] writer fg_es_writer=True | pill clase=TkTopLevel dueno0=True pid_match=True visible=True ancho=95 alto=31 anclada_cerca_writer=True fg_es_pill=False
+[tras-salir-concentracion] writer fg_es_writer=True | pill=ausente

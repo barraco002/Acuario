@@ -1,0 +1,4 @@
+biblioteca Escritura + motor_escritura.py instalados (boveda=D:\temp\lo-pruebas\boveda, datos=D:\temp\lo-pruebas\datos-restaurar)
+11 atajos guardados
+menu Escritura en la posicion 9 (26 entradas)
+barra Escritura instalada y visible (9 botones)

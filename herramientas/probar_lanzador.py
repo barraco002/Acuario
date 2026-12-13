@@ -1,0 +1,391 @@
+# -*- coding: utf-8 -*-
+"""F2.1: lanzador silencioso verify-before-repair (sin lanzar soffice de verdad).
+
+Se corre con el Python del sistema:
+  python herramientas\\probar_lanzador.py
+
+Solo falsifica las fronteras con el sistema operativo (consulta de procesos,
+subprocesos verificar/reparar y el arranque) y comprueba decisiones, comandos
+y registros. Nunca abre la GUI de LibreOffice ni mata procesos.
+"""
+import hashlib
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+AQUI = os.path.dirname(os.path.abspath(__file__))
+PROYECTO = os.path.dirname(AQUI)
+MEJORAS = os.path.join(PROYECTO, "mejoras")
+sys.path.insert(0, MEJORAS)
+
+try:
+    import lanzador_aquarius as L
+except Exception as exc:  # RED: el modulo aun no existe
+    L = None
+    ERROR_IMPORT = exc
+else:
+    ERROR_IMPORT = None
+
+try:
+    import ui_guard
+except Exception as exc:
+    ui_guard = None
+    ERROR_UI = exc
+else:
+    ERROR_UI = None
+
+fallos = 0
+
+
+def res(ok, tid, desc, detalle=""):
+    global fallos
+    if not ok:
+        fallos += 1
+    print("%s  %s  %s  -> %s" % ("PASS" if ok else "FAIL", tid, desc, detalle), flush=True)
+
+
+def sin_modulo(tid, desc):
+    res(False, tid, desc, "lanzador_aquarius no disponible: %r" % (ERROR_IMPORT,))
+
+
+class Falso:
+    """Captura llamadas y devuelve resultados guionizados."""
+
+    def __init__(self, resultados=()):
+        self.llamadas = []
+        self.resultados = list(resultados)
+
+    def __call__(self, *args):
+        self.llamadas.append(args)
+        if self.resultados:
+            return self.resultados.pop(0)
+        return (0, "")
+
+
+def hacer_lanzador(estado="cerrado", verificar=(), reparar=(), py=r"D:\LibreOffice\program\python.exe",
+                   soffice=r"D:\LibreOffice\program\soffice.bin"):
+    logs = []
+    f_ver = Falso(verificar)
+    f_rep = Falso(reparar)
+    f_lanz = Falso()
+    lanz = L.Lanzador(
+        base=PROYECTO,
+        detectar_fn=lambda: estado,
+        buscar_python_fn=lambda: py,
+        ruta_soffice_fn=lambda: soffice,
+        correr_verificar=f_ver,
+        correr_reparar=f_rep,
+        lanzar_fn=f_lanz,
+        registrar_fn=logs.append,
+    )
+    return lanz, logs, f_ver, f_rep, f_lanz
+
+
+def huella(ruta):
+    return hashlib.sha256(open(ruta, "rb").read()).hexdigest()
+
+
+def preparar_sandbox():
+    """Clon minimo (XCU + standardbar + menubar) en TEMP, con centinela .pack."""
+    if ui_guard is None:
+        raise RuntimeError("ui_guard no importable: %r" % (ERROR_UI,))
+    src = ui_guard.resolver_perfil("clon")
+    if not os.path.isdir(src):
+        src = ui_guard.resolver_perfil("real")
+    man = ui_guard.cargar_manifest()
+    tmp = tempfile.mkdtemp(prefix="f21-sandbox-")
+    user = os.path.join(tmp, "user")
+    rels = ["registrymodifications.xcu", man["standardbar_rel"], man["menubar_rel"]]
+    for rel in rels:
+        origen = os.path.join(src, rel.replace("/", os.sep))
+        if not os.path.exists(origen):
+            raise RuntimeError("falta %s en el perfil origen %s" % (rel, src))
+        destino = os.path.join(user, rel.replace("/", os.sep))
+        os.makedirs(os.path.dirname(destino), exist_ok=True)
+        shutil.copy2(origen, destino)
+    pack = os.path.join(user, "pack", man["standardbar_rel"].replace("/", os.sep))
+    os.makedirs(os.path.dirname(pack), exist_ok=True)
+    with open(pack, "wb") as f:
+        f.write(b"centinela-pack-f21\n")
+    backups = os.path.join(tmp, "backups-ui")
+    rutas = {rel: os.path.join(user, rel.replace("/", os.sep)) for rel in rels}
+    return tmp, user, man, pack, backups, rutas
+
+
+def prueba_ui_guard(tid_prefijo):
+    """No-op con UI limpia y precedencia A38 (guarda de proceso ANTES del no-op)."""
+    if ui_guard is None:
+        res(False, tid_prefijo + "a", "ui_guard importable para probar el no-op", repr(ERROR_UI))
+        res(False, tid_prefijo + "b", "Con Writer abierto, reparar-ui aborta (exit 3) aunque la UI este limpia", "ui_guard no importable")
+        return
+    orig_usa = ui_guard.soffice_usa_perfil
+    orig_backups = ui_guard.dir_respaldos
+    try:
+        tmp, user, man, pack, backups, rutas = preparar_sandbox()
+        ui_guard.dir_respaldos = lambda ud: backups
+        antes = {rel: huella(r) for rel, r in rutas.items()}
+        filas, derivas_previas = ui_guard.verificar(user, man)
+        if derivas_previas != 0:
+            res(False, tid_prefijo + "a", "Sandbox de partida limpio para el no-op",
+                "derivas=%r filas=%s" % (derivas_previas, [f for f in filas if f.startswith("DRIFT")][:3]))
+            res(False, tid_prefijo + "b", "Con Writer abierto, reparar-ui aborta (exit 3) aunque la UI este limpia",
+                "sandbox no limpio de partida; no se evalua")
+            return
+
+        # L-a: limpio y cerrado -> no-op: 0, sin respaldo nuevo, sin reescritura, pack intacto.
+        ui_guard.soffice_usa_perfil = lambda ud: (False, [])
+        # vaciar por si una corrida anterior dejo algo
+        if os.path.exists(backups):
+            shutil.rmtree(backups)
+        filas2, codigo = ui_guard.reparar(user, man)
+        despues = {rel: huella(r) for rel, r in rutas.items()}
+        ok = (codigo == 0 and despues == antes and os.path.exists(pack)
+              and not os.path.exists(backups)
+              and any("sin reparar" in f.lower() or "no-op" in f.lower() or "limpia" in f.lower() for f in filas2))
+        res(ok, tid_prefijo + "a",
+            "reparar con UI limpia es no-op: exit 0, sin respaldo, hashes intactos y .pack conservado",
+            "exit=%r respaldoCreado=%s packExiste=%s hashesIguales=%s filas=%s"
+            % (codigo, os.path.exists(backups), os.path.exists(pack), despues == antes, filas2[:2]))
+
+        # L-b: limpio pero Writer abierto -> A38 manda: exit 3, tambien sin escribir nada.
+        # Decision documentada: la guarda de proceso va ANTES del no-op, asi el
+        # contrato A38 («con soffice abierto, reparar-ui aborta») no cambia nunca.
+        ui_guard.soffice_usa_perfil = lambda ud: (True, ["soffice.bin falso de prueba"])
+        filas3, codigo3 = ui_guard.reparar(user, man)
+        despues3 = {rel: huella(r) for rel, r in rutas.items()}
+        ok3 = (codigo3 == 3 and despues3 == antes and os.path.exists(pack)
+               and not os.path.exists(backups) and any("ABORTADO" in f for f in filas3))
+        res(ok3, tid_prefijo + "b",
+            "Con Writer abierto, reparar-ui aborta (exit 3) aunque la UI este limpia (A38 primero)",
+            "exit=%r hashesIguales=%s packExiste=%s" % (codigo3, despues3 == antes, os.path.exists(pack)))
+        shutil.rmtree(tmp, ignore_errors=True)
+    except Exception as exc:
+        res(False, tid_prefijo + "a", "Preparar sandbox del no-op de ui_guard", repr(exc))
+        res(False, tid_prefijo + "b", "Con Writer abierto, reparar-ui aborta (exit 3) aunque la UI este limpia", repr(exc))
+    finally:
+        ui_guard.soffice_usa_perfil = orig_usa
+        ui_guard.dir_respaldos = orig_backups
+
+
+def main():
+    if L is None:
+        sin_modulo("L00", "Importar mejoras\\lanzador_aquarius.py")
+        for tid, desc in (
+            ("L01", "Fria y limpia: no repara y arranca"),
+            ("L02", "Fria con deriva: repara una vez y la siguiente es no-op"),
+            ("L03", "Writer real ya abierto: no verifica ni repara, reenvia"),
+            ("L04", "Clon abierto (soffice detectado): no verifica ni repara"),
+            ("L05", "Archivo con espacios se reenvia como un solo argumento"),
+            ("L06", "Consulta de procesos fallida: indeterminado, no repara"),
+            ("L07", "verificar-ui no ejecutable: falla cerrada, no repara"),
+            ("L08", "Sin Python para verificar: falla cerrada, no repara"),
+            ("L10", "Ruta con & sin espacios: linea cmd forzada entrecomillada y eco real entero"),
+            ("L11", "Escritura.bas sin referencias a reparar-dark-castle.cmd"),
+        ):
+            sin_modulo(tid, desc)
+        prueba_ui_guard("L09")
+        print("Resumen lanzador: %d FAIL" % fallos)
+        return fallos
+
+    # ---------------- L01: fria limpia ----------------
+    lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(verificar=[(0, "limpio")])
+    dec = lanz.ejecutar([])
+    cmd = f_lanz.llamadas[0][0] if f_lanz.llamadas else []
+    ok = (len(f_ver.llamadas) == 1 and len(f_rep.llamadas) == 0 and len(f_lanz.llamadas) == 1
+          and cmd[:4] == ["cmd", "/c", "start", ""] and "--writer" in cmd
+          and any("sin reparar" in x for x in logs))
+    res(ok, "L01", "Fria y limpia: verificar-ui exit 0, sin reparar, arranca con cmd /c start",
+        "ver=%d rep=%d lanz=%d cmd=%s logs=%s" % (len(f_ver.llamadas), len(f_rep.llamadas), len(f_lanz.llamadas), cmd, logs))
+
+    # ---------------- L02: fria con deriva (repara una vez; luego no-op) ----------------
+    lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(verificar=[(2, "deriva"), (0, "limpio")], reparar=[(0, "ok")])
+    lanz.ejecutar([])
+    cmd_ver = f_ver.llamadas[0][0] if f_ver.llamadas else []
+    cmd_rep = f_rep.llamadas[0][0] if f_rep.llamadas else []
+    lanz.ejecutar([])  # segunda apertura: ya limpio -> no debe reparar otra vez
+    ok = (len(f_rep.llamadas) == 1 and len(f_ver.llamadas) == 2 and len(f_lanz.llamadas) == 2
+          and "verificar-ui" in cmd_ver and "reparar-ui" in cmd_rep
+          and any("exit=2" in x for x in logs) and any("reparar-ui exit=0" in x for x in logs))
+    res(ok, "L02", "Fria con deriva: reparar-ui una sola vez; la siguiente apertura es no-op",
+        "ver=%d rep=%d lanz=%d cmd_ver=%s cmd_rep=%s" % (len(f_ver.llamadas), len(f_rep.llamadas), len(f_lanz.llamadas), cmd_ver, cmd_rep))
+
+    # ---------------- L03/L04: caliente (real abierto / clon abierto) ----------------
+    for tid, nombre, estado in (("L03", "Writer real ya abierto", "abierto"), ("L04", "soffice del clon abierto", "abierto")):
+        lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(estado=estado)
+        lanz.ejecutar([])
+        ok = (len(f_ver.llamadas) == 0 and len(f_rep.llamadas) == 0 and len(f_lanz.llamadas) == 1
+              and any(x == "soffice ya abierto/indeterminado: sin reparar" for x in logs))
+        res(ok, tid, "En caliente (%s): no verifica para escribir ni repara; reenvia/arranca" % nombre,
+            "ver=%d rep=%d lanz=%d logs=%s" % (len(f_ver.llamadas), len(f_rep.llamadas), len(f_lanz.llamadas), logs))
+
+    # deteccion realista via tasklist falsificado: real y clon son «cualquier soffice.bin»
+    def runner_tabla(salida, rc=0):
+        class R:
+            returncode = rc
+            stdout = salida
+            stderr = ""
+        return lambda cmd: R()
+
+    est_real = L.detectar_soffice(runner_tabla("soffice.bin               1234 Console                    1     90.000 K\n"))
+    est_clon = L.detectar_soffice(runner_tabla("Imagen de nombre          PID ...\nsoffice.bin  5678 Console 1 90.000 K\n"))
+    est_nada = L.detectar_soffice(runner_tabla("INFO: No tasks are running which match the specified criteria.\n"))
+    res(est_real == "abierto" and est_clon == "abierto" and est_nada == "cerrado", "L04b",
+        "detectar_soffice: real/clon abiertos = abierto; sin procesos = cerrado",
+        "real=%r clon=%r nada=%r" % (est_real, est_clon, est_nada))
+
+    # ---------------- L05: archivo con espacios ----------------
+    ruta_espacios = r"D:\temp\lo-pruebas\mi documento con espacios.odt"
+    lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(verificar=[(0, "limpio")])
+    lanz.ejecutar([ruta_espacios])
+    cmd = f_lanz.llamadas[0][0] if f_lanz.llamadas else []
+    texto = L.comando_texto(cmd) if cmd else ""
+    ok = (ruta_espacios in cmd and ('"%s"' % ruta_espacios) in texto
+          and cmd.index("--writer") < cmd.index(ruta_espacios))
+    res(ok, "L05", "Archivo con espacios: un solo elemento en el comando y entrecomillado al pasar a texto",
+        "cmd=%s texto=%s" % (cmd, texto))
+
+    # y en caliente tambien se reenvia el archivo con espacios sin reparar
+    lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(estado="abierto")
+    lanz.ejecutar([ruta_espacios])
+    cmd = f_lanz.llamadas[0][0] if f_lanz.llamadas else []
+    res(ruta_espacios in cmd and len(f_rep.llamadas) == 0, "L05b",
+        "En caliente, el archivo con espacios se reenvia a la instancia abierta",
+        "cmd=%s ver=%d rep=%d" % (cmd, len(f_ver.llamadas), len(f_rep.llamadas)))
+
+    # ---------------- L06: consulta de procesos fallida ----------------
+    def runner_roto(cmd):
+        raise OSError("tasklist no disponible (falso)")
+
+    est = L.detectar_soffice(runner_roto)
+    lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(estado="indeterminado")
+    lanz.ejecutar([])
+    ok = (est == "indeterminado" and len(f_ver.llamadas) == 0 and len(f_rep.llamadas) == 0
+          and len(f_lanz.llamadas) == 1
+          and any(x == "soffice ya abierto/indeterminado: sin reparar" for x in logs))
+    res(ok, "L06", "Consulta de procesos fallida: indeterminado -> falla cerrada, sin reparar, arranca/reenvia",
+        "estado=%r ver=%d rep=%d lanz=%d logs=%s" % (est, len(f_ver.llamadas), len(f_rep.llamadas), len(f_lanz.llamadas), logs))
+
+    est_rc = L.detectar_soffice(runner_tabla("", rc=1))
+    res(est_rc == "indeterminado", "L06b", "tasklist con exit != 0 tambien es indeterminado", "estado=%r" % est_rc)
+
+    # ---------------- L06c (DEUDA B8): estado de deteccion desconocido => caliente ----------------
+    for _tid6c, _est6c in (("L06c", "desconocido"), ("L06c-b", None), ("L06c-c", "raro")):
+        lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(estado=_est6c)
+        lanz.ejecutar([])
+        ok6c = (len(f_ver.llamadas) == 0 and len(f_rep.llamadas) == 0 and len(f_lanz.llamadas) == 1
+                and any(x == "soffice ya abierto/indeterminado: sin reparar" for x in logs))
+        res(ok6c, _tid6c, "Estado de deteccion %r (no cerrado) se trata como caliente: no verifica ni repara" % (_est6c,),
+            "ver=%d rep=%d lanz=%d logs=%s" % (len(f_ver.llamadas), len(f_rep.llamadas), len(f_lanz.llamadas), logs))
+
+    # ---------------- L07: verificar no ejecutable (falla cerrada) ----------------
+    lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(verificar=[(None, "TimeoutExpired falso")])
+    lanz.ejecutar([])
+    ok = (len(f_rep.llamadas) == 0 and len(f_lanz.llamadas) == 1
+          and any("no ejecutable" in x and "sin reparar" in x for x in logs))
+    res(ok, "L07", "verificar-ui no ejecutable: no repara (falla cerrada), registro distinto, arranca igual",
+        "rep=%d lanz=%d logs=%s" % (len(f_rep.llamadas), len(f_lanz.llamadas), logs))
+
+    # ---------------- L08: sin Python (falla cerrada) ----------------
+    lanz, logs, f_ver, f_rep, f_lanz = hacer_lanzador(py=None)
+    lanz.ejecutar([])
+    ok = (len(f_ver.llamadas) == 0 and len(f_rep.llamadas) == 0 and len(f_lanz.llamadas) == 1
+          and any("sin Python" in x and "sin reparar" in x for x in logs))
+    res(ok, "L08", "Sin Python para verificar: no repara, registro distinto, arranca igual",
+        "ver=%d rep=%d lanz=%d logs=%s" % (len(f_ver.llamadas), len(f_rep.llamadas), len(f_lanz.llamadas), logs))
+
+    # ---------------- L09: no-op interno de ui_guard + precedencia A38 ----------------
+    prueba_ui_guard("L09")
+
+    # ---------------- L10 (fix round 1): metacaracteres de cmd sin espacios ----------------
+    # Una ruta sin espacios pero con & (o % ^) NO debe llegar desnuda a `cmd /c start`:
+    # list2cmdline solo entrecomilla si hay espacio/comilla y cmd partiria en `&`.
+    ruta_amp = r"D:\docs\Q&A.odt"
+    ruta_meta = r"D:\docs\50%^final.odt"
+    soffice = r"D:\LibreOffice\program\soffice.bin"
+    cmd_start = L.construir_comando_start(soffice, [ruta_amp, ruta_meta])
+    try:
+        linea = L.linea_cmd_start(cmd_start)
+    except Exception as exc:
+        linea = "ERROR %r" % (exc,)
+    # _lanzar_real debe ejecutar la linea forzada (cadena), no la lista pelada:
+    capturado = {}
+
+    orig_run = L.subprocess.run
+
+    def run_falso(*args, **kwargs):
+        capturado["args"] = args
+        capturado["kwargs"] = kwargs
+        return None
+
+    try:
+        L.subprocess.run = run_falso
+        L._lanzar_real(cmd_start)
+    except Exception as exc:
+        capturado["error"] = exc
+    finally:
+        L.subprocess.run = orig_run
+    ejecutado = capturado.get("args", (None,))[0] if capturado.get("args") else None
+    ok_linea = (isinstance(linea, str) and ('"%s"' % ruta_amp) in linea
+                and ('"%s"' % ruta_meta) in linea and ('"%s"' % soffice) in linea
+                and linea.startswith('cmd /c start "" '))
+    ok_ejec = (isinstance(ejecutado, str) and ('"%s"' % ruta_amp) in ejecutado
+               and capturado.get("kwargs", {}).get("shell", False) is False)
+    res(ok_linea and ok_ejec, "L10",
+        "Ruta con &/%/^ sin espacios: la linea real de cmd va entrecomillada y _lanzar_real la ejecuta como cadena",
+        "linea=%r ejecutado=%r shell=%r" % (linea, ejecutado, capturado.get("kwargs", {}).get("shell")))
+
+    # ---------------- L10c (DEUDA B10): timeout generoso acotando la espera del cmd ----------------
+    _to = capturado.get("kwargs", {}).get("timeout")
+    res(isinstance(_to, (int, float)) and _to >= 30, "L10c",
+        "_lanzar_real pasa un timeout generoso (>=30 s) a subprocess.run (acota la espera del cmd, sin matar soffice)",
+        "timeout=%r kwargs=%s" % (_to, sorted(capturado.get("kwargs", {}))))
+
+    # Ejecucion REAL y controlada: mismo entrecomillado forzado sobre un eco de cmd.
+    # Si & llegara desnudo, cmd ejecutaria `A.odt` como comando (exit != 0 / no reconocido).
+    detalle_eco = ""
+    try:
+        linea_eco = "cmd /c echo " + L.entrecomillar(ruta_amp)
+        r_eco = subprocess.run(linea_eco, shell=False, capture_output=True, text=True,
+                               encoding="utf-8", errors="replace", timeout=30)
+        detalle_eco = "eco exit=%r stdout=%r stderr=%r" % (r_eco.returncode, (r_eco.stdout or "").strip(), (r_eco.stderr or "").strip()[:120])
+        ok_eco = (r_eco.returncode == 0 and ruta_amp in (r_eco.stdout or ""))
+    except Exception as exc:
+        detalle_eco = "eco ERROR %r" % (exc,)
+        ok_eco = False
+    res(ok_eco, "L10b",
+        "Ejecutando de verdad la linea cmd construida, la ruta con & llega entera (eco controlado)",
+        detalle_eco)
+
+    # ---------------- L11 (fix round 1): sin referencias al .cmd borrado en Escritura.bas ----------------
+    ruta_bas = os.path.join(PROYECTO, "mejoras", "Escritura.bas")
+    try:
+        texto_bas = open(ruta_bas, encoding="utf-8", errors="replace").read()
+        n_viejo = texto_bas.count("reparar-dark-castle.cmd")
+        n_nuevo = texto_bas.count("reparar-aquarius.cmd")
+        titulo_ok = "UI AQUARIUS" in texto_bas  # DEUDA: F3.2 renombro los titulos a AQUARIUS
+    except Exception as exc:
+        n_viejo = n_nuevo = -1
+        titulo_ok = False
+        texto_bas = "ERROR %r" % (exc,)
+    res(n_viejo == 0 and n_nuevo == 3 and titulo_ok, "L11",
+        "Escritura.bas ordena reparar-aquarius.cmd (3 sitios) y los titulos dicen «UI AQUARIUS»",
+        "viejo=%r nuevo=%r tituloAQUARIUS=%s" % (n_viejo, n_nuevo, titulo_ok))
+
+    # ---------------- L12 (DEUDA B9): sys.executable es el primer candidato real de buscar_python ----------------
+    try:
+        elegido = L.buscar_python(exists=lambda p: True)
+    except Exception as exc:
+        elegido = "ERROR %r" % (exc,)
+    res(elegido == sys.executable, "L12",
+        "buscar_python: sys.executable (el interprete que ya corre el lanzador) es el primer candidato",
+        "elegido=%r sys.executable=%r" % (elegido, sys.executable))
+
+    print("Resumen lanzador: %d FAIL" % fallos)
+    return fallos
+
+
+if __name__ == "__main__":
+    sys.exit(main())

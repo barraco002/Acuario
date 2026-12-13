@@ -1,0 +1,20 @@
+﻿aplicado-idioma-real.json tipo: dict
+  clave: acor_creado | tipo: bool | n: True
+  clave: acor_tenia_entradas_propias | tipo: bool | n: False
+  clave: tildes | tipo: list | n: 727
+  clave: tildes_reemplazadas | tipo: dict | n: 1
+  clave: diccionario | tipo: list | n: 58
+  clave: autotexto | tipo: list | n: 30
+tildes.csv | filas (incluida cabecera): 368 | cabecera: ['incorrecta;correcta;frecuencia;origen;nota']
+nombres-propios.csv | filas (incluida cabecera): 59 | cabecera: ['palabra;frecuencia;contexto;nota']
+frases-legales.csv | filas (incluida cabecera): 31 | cabecera: ['abreviatura;frase;frecuencia']
+escritura.dic | lineas: 62 | primeras: ['OOoUserDict1', 'lang: es-PE', 'type: positive', '---']
+acor usuario: 2884 | acor de fabrica: 2158 | anadidas por nosotros: 726
+  palabra 'alien' en acor usuario: False
+  palabra 'mostro' en acor usuario: True
+  palabra 'Maria' en acor usuario: True
+  palabra 'sotano' en acor usuario: True
+  palabra 'cadaver' en acor usuario: True
+  palabra 'Despues' en acor usuario: True
+  palabra 'Despu├®s' en acor usuario: False
+  palabra 'despues' en acor usuario: True

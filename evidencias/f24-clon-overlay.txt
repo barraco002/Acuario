@@ -1,0 +1,35 @@
+PASS  O01  dos Writer: gana el cercano al rect de referencia
+PASS  O01b dos Writer: gana A si la referencia es A
+PASS  O02  sin referencia y dos Writer: ambiguo -> None
+PASS  O02b sin referencia y un solo Writer: ese
+PASS  O03  Calc del mismo PID excluida aunque este pegada a la referencia
+PASS  O03b solo Calc: sin candidato
+PASS  O04  Centro de inicio excluido
+PASS  O05  dialogo con dueno excluido
+PASS  O05b con dialogo y Writer a la vez gana el Writer
+PASS  O06  Writer minimizado excluido (sin candidato)
+PASS  O06b minimizado no tapa al Writer normal
+PASS  O07  Writer de otro PID excluido
+PASS  O08  ventana no visible excluida
+PASS  O08b sin candidatos devuelve None
+PASS  O09  visibilidad solo por HWND de Writer/pildora y no minimizado
+PASS  O10  rotar_log: rota a .1/.2, descarta lo viejo y respeta lo pequeno
+PASS  O11  log() escribe hora + transicion/tipo de error, sin texto del documento
+PASS  O12  buscar_writer real (Win32) sin ventanas propias devuelve None
+PASS  O14  HWND reutilizado (Calc/otro PID/dialogo) deja de ser el Writer tracked
+PASS  O15  Writer tracked minimizado: misma identidad, pildora oculta
+PASS  O15b asegurar_writer con HWND muerto limpia el tracked y no inventa ventana
+PASS  O16  rects identicos: desempate determinista por menor HWND, sin depender del orden
+PASS  O17  rect_ref se consume en la primera adquisicion (conserva solo para reintentar)
+PASS  O17b sin Writer todavia el rect_ref se conserva para el primer find
+PASS  O17c movido antes del primer find: gana el mas cercano a la referencia original
+PASS  O18  sin referencia y dos Writer: ambiguo en adquirir tambien
+PASS  O19  dialogo SALFRAME con titulo de Writer excluido solo por el dueno (GW_OWNER)
+PASS  O19b GetWindow/GW_OWNER y GetForegroundWindow con restype HWND (64 bits sin truncar)
+PASS  O19c _datos_ventana(0) devuelve None sin lanzar
+PASS  O20  untitled Writer (Sin titulo 1 - ...) es candidato
+PASS  O20b titulo exacto LibreOffice Writer es candidato
+PASS  O20c variante solo lectura con sufijo Writer es candidato
+PASS  O20d titulo vacio excluido (seguro: ocultar, no adivinar)
+OMITIDO   O13  matriz visible no pedida (--visible)
+RESUMEN: 0 FAIL, 1 OMITIDO

@@ -1,0 +1,20 @@
+# Respaldos del perfil real de LibreOffice (rutas, documentos recientes, configuración personal)
+respaldos/
+respaldo-perfil-*/
+
+# Datos personales generados al usar las herramientas (análisis de textos, métricas, logs)
+datos/*
+!datos/gate.json
+
+# Capturas de pantalla de las pruebas (pueden mostrar documentos y escritorio)
+evidencias/**/*.png
+evidencias/**/*.jpg
+
+# Generados
+__pycache__/
+*.pyc
+*.log
+*.tmp
+*.ui-guard-tmp
+~$*
+.~lock.*

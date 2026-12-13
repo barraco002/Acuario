@@ -1,0 +1,38 @@
+F2.4 - Estados del lanzador (demo controlada con fakes, sin lanzar la GUI)
+Script: D:\temp\opencode\f24_demo_lanzador.py (Lanzador con detectar/verificar/reparar/lanzar falsificados)
+Log temporal: D:\temp\opencode\f24-launcher-demo\datos\launcher.log
+Mapeo a los estados del brief (frases exactas de produccion capturadas):
+  - ui limpia sin reparar        -> 'verificar-ui exit=0: UI limpia, sin reparar' (verificacion=0, reparacion=omitida)
+  - deriva reparando             -> 'verificar-ui exit=2: deriva detectada, reparando' + 'reparar-ui exit=0' (reparacion=0)
+  - soffice abierto sin tocar    -> 'soffice ya abierto/indeterminado: sin reparar' (verificacion=reparacion=omitida)
+
+== Salida de la demo (decisiones) ==
+ESCENARIO ui-limpia-sin-reparar estado=cerrado rc_ver=0 rc_rep=None -> dec={'estado_soffice': 'cerrado', 'verificacion': 0, 'reparacion': 'omitida', 'arranque': True, 'comando': ['cmd', '/c', 'start', '', 'D:\\LibreOffice\\program\\soffice.bin', '--writer']} lanzados=1
+ESCENARIO deriva-reparando estado=cerrado rc_ver=2 rc_rep=0 -> dec={'estado_soffice': 'cerrado', 'verificacion': 2, 'reparacion': 0, 'arranque': True, 'comando': ['cmd', '/c', 'start', '', 'D:\\LibreOffice\\program\\soffice.bin', '--writer']} lanzados=1
+ESCENARIO soffice-abierto-sin-tocar estado=abierto rc_ver=None rc_rep=None -> dec={'estado_soffice': 'abierto', 'verificacion': 'omitida', 'reparacion': 'omitida', 'arranque': True, 'comando': ['cmd', '/c', 'start', '', 'D:\\LibreOffice\\program\\soffice.bin', '--writer']} lanzados=1
+DECISIONES_OK=True
+LOG_PATH=D:\temp\opencode\f24-launcher-demo\datos\launcher.log
+--- lineas del log temporal ---
+20261212-204845 verificar-ui exit=0: UI limpia, sin reparar
+20261212-204845 arrancando: cmd /c start "" "D:\LibreOffice\program\soffice.bin" "--writer"
+20261212-204845 verificar-ui exit=2: deriva detectada, reparando
+20261212-204845 reparar-ui exit=0
+20261212-204845 arrancando: cmd /c start "" "D:\LibreOffice\program\soffice.bin" "--writer"
+20261212-204845 soffice ya abierto/indeterminado: sin reparar
+20261212-204845 arrancando: cmd /c start "" "D:\LibreOffice\program\soffice.bin" "--writer"
+
+== Lineas del log temporal (copia fiel) ==
+20261212-204845 verificar-ui exit=0: UI limpia, sin reparar
+20261212-204845 arrancando: cmd /c start "" "D:\LibreOffice\program\soffice.bin" "--writer"
+20261212-204845 verificar-ui exit=2: deriva detectada, reparando
+20261212-204845 reparar-ui exit=0
+20261212-204845 arrancando: cmd /c start "" "D:\LibreOffice\program\soffice.bin" "--writer"
+20261212-204845 soffice ya abierto/indeterminado: sin reparar
+20261212-204845 arrancando: cmd /c start "" "D:\LibreOffice\program\soffice.bin" "--writer"
+
+== Log canonico D:\Claude\libreoffice-dark-castle\datos\launcher.log ==
+Total de lineas: 4; ultimas <=100: 4; lineas con ERROR en las ultimas <=100: 0
+20261209-180637 reparar-ui exit=0
+20261209-180637 arrancando: cmd /c start "" "D:\LibreOffice\program\soffice.bin" --writer
+20261209-180655 soffice ya abierto: sin reparar (A38)
+20261209-180655 arrancando: cmd /c start "" "D:\LibreOffice\program\soffice.bin" --writer "D:\temp\opencode\sonda-sidebar5.odt"

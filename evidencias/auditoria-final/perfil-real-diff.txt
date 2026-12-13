@@ -1,0 +1,10 @@
+﻿ARCHIVOS perfil real: 79 | respaldo previo a la instalacion: 79
+SOLO EN REAL (0):
+SOLO EN RESPALDO (0):
+CAMBIADOS (6):
+  ~ Scripts\python\motor_escritura.py 60155 -> 66512
+  ~ basic\Escritura\Escritura.xba 34260 -> 36182
+  ~ config\soffice.cfg\modules\swriter\menubar\menubar.xml 41575 -> 41752
+  ~ pack\Scripts\python\motor_escritura.pack 18044 -> 38285
+  ~ pack\basic\Escritura\Escritura.pack 16491 -> 19713
+  ~ pack\config\soffice.cfg\modules\swriter\menubar\menubar.pack 10270 -> 10663

@@ -1,0 +1,4 @@
+biblioteca Escritura + motor_escritura.py instalados (boveda=D:\OBsid\Boveda\Escritura, datos=D:\Claude\libreoffice-dark-castle\datos)
+12 atajos guardados
+menu Escritura en la posicion 9 (35 entradas)
+barra estandar podada escrita en el perfil

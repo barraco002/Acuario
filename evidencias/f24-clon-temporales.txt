@@ -1,0 +1,19 @@
+PASS  T01  Temporal en uso: carga bien, sigue en disco con el doc abierto y queda registrado
+PASS  T05  Janitor: limpia restos sin abrir, respeta el temporal del componente abierto y es idempotente
+PASS  T06  Ida/vuelta Markdown con el temporal vivo conserva la frase
+PASS  T02  Cierre normal: el temporal se borra al cerrar, sin listener filtrado ni restos
+PASS  T03  Restos antiguos sin documento abierto: el janitor los limpia una vez (idempotente)
+PASS  T04  Excepci├│n al abrir (fuente inexistente): propaga, sin temporal nuevo ni listener
+PASS  T04b Excepci├│n tras cargar: propaga el fallo simulado, cierra el doc y no filtra temporal/listener/hu├®rfano
+PASS  T07  OnPrepareUnload solo no borra ni desregistra el temporal; OnClose s├¡ (borra al liberarse)
+PASS  T08  Fallo de carga tras mkstemp: propaga el fallo simulado sin resto temporal ni registro
+PASS  T09  Janitor al abrir: corre una vez por proceso (throttled) y no borra el doc reci├®n abierto
+PASS  P01  Janitor fail-closed: proveedor que lanza o devuelve None no borra nada
+PASS  P02  getURL en fallo: rutas abiertas = None y el janitor no borra
+PASS  P03  TOCTOU: ruta abierta tras el listado inicial no se borra (re-enumeraci├│n por archivo)
+PASS  P04  Normalizaci├│n: \?\ y alias (8.3/junction si existen) equivalen a la ruta larga
+PASS  P05  Janitor sobre bloqueado: 0 borrados en 2 pases y ning├║n reintento lanzado por el janitor
+PASS  P06  Reintento deduplicado por ruta: un solo hilo, borra al liberarse y se retira del conjunto
+PASS  P07  Registro fallido: entrada retenida en el registro y fallo logueado con ruta y causa
+PASS  P08  Barrido posterior: el janitor recoge la entrada retenida sin enganche y la desregistra
+Resumen temporales: 0 FAIL

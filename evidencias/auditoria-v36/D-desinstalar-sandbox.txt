@@ -1,0 +1,4 @@
+﻿desinstalado: 12 atajos, 1 menu(s), barra si estaba, motor_py=True y biblioteca Escritura
+estados de ventana de fabrica repuestos (6 propiedades): barra Formato y panel lateral visibles
+aviso: el acceso directo «Escritura Dark Castle» ejecuta reparar-ui y volveria a podar la interfaz; despues de desinstalar abre LibreOffice con su icono normal
+nota: se conserva D:\temp\lo-pruebas\datos-escritura (registro-sprints.csv, respaldos-notas, exportaciones) y tus plantillas; borralo a mano si ya no lo quieres

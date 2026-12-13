@@ -1,0 +1,65 @@
+Perfil: clon (D:\temp\lo-pruebas\perfil\user) | Gate: D:\dsh-home\.local\share\opencode\worktree\c1dd07\aquarius\datos\gate.json
+PASS     V02  registrymodifications.xcu es XML valido
+AVISO    V01  LibreOffice 26.8.3.1  -> version distinta: vuelve a resolver las rutas con esquema.py
+PASS     V03  Tema Dark Castle activo (esquema, apariencia, iconos)
+PASS     V04  Plantilla por defecto de Writer = Dark Castle.ott y existe
+PASS     V10  AutoSave/Enabled = True
+PASS     V11  AutoSave/TimeIntervall = 2
+PASS     V12  AutoSave/UserAutoSaveEnabled = True
+PASS     V13  Document/CreateBackup = True
+PASS     V14  Document/WarnAlienFormat = False
+PASS     V15  Undo/Steps = 500
+PASS     V16  History/PickListSize = 50
+PASS     V17  Misc/ShowTipOfTheDay = False
+PASS     V18  Misc/ShowDonation = False
+PASS     V19  Misc/MacroRecorderMode = True
+PASS     V20  Export/ViewPDFAfterExport = True
+PASS     V21  Display/TextBoundaries = False
+PASS     V22  Display/ShowOutlineContentVisibilityButton = True
+PASS     V26  Window/SmoothScroll = True
+PASS     V28  Window/ShowRulers = False
+PASS     V89  Window/HorizontalRuler = False
+PASS     V27  Export/CharBackgroundToHighlighting = True
+PASS     V23  AutoCorrect/ReplaceDoubleQuote = True
+PASS     V24  AutoCorrect/DoubleQuoteAtStart = 171
+PASS     V25  AutoCorrect/DoubleQuoteAtEnd = 187
+PASS     V30  Biblioteca Escritura en Mis macros
+PASS     V31  SanearNombre('a/b:c?') = 'a-b-c-'
+PASS     V32  SinExtension('capitulo.uno.odt') = 'capitulo.uno'
+PASS     V33  PalabrasDe(doc) = doc.WordCount
+PASS     V34  ExportarMarkdown crea el .md en la boveda de prueba
+PASS     V35  QuitarColoresTema deja titulos y enfasis en automatico
+PASS     V36  MarcaDeTiempo() con formato AAAAMMDD-HHMMSS
+PASS     V82  Elegir tipografia cambia los estilos y marca el documento modificado
+PASS     V37  Ctrl+Alt+Shift+F -> ModoConcentracion
+PASS     V38  Ctrl+Alt+Shift+S -> SprintDeEscritura
+PASS     V39  Ctrl+Alt+Shift+M -> ExportarAObsidian
+PASS     V40  Ctrl+Alt+Shift+O -> AbrirNotaDeObsidian
+PASS     V41  Ctrl+Alt+Shift+P -> ExportarPDFParaImprimir
+PASS     V42  Ctrl+Alt+Shift+T -> AlternarTema
+PASS     V43  Ctrl+Alt+Shift+H -> AyudaEscritura
+PASS     V44  Ctrl+Alt+- -> InsertarRaya
+PASS     V46  Ctrl+Alt+Shift+D -> NormalizarTipografia
+PASS     V47  Ctrl+Alt+Shift+A -> AnalizarProsa
+PASS     V48  Ctrl+Alt+Shift+E -> InsertarSeparadorEscena
+PASS     V45  Menu Escritura completo y barra estandar podada
+PASS     V81  motor_escritura.py instalado coincide con el fuente (v3.2)
+PASS     V83  Escritura.bas instalada: lista_tipografias, SoloDigitos, ayuda en dos partes
+PASS     V50  Plantilla Trabajo acad├®mico APA 7.ott en user\template
+PASS     V52  Plantilla Manuscrito literario.ott en user\template
+PASS     V53  Plantilla Escrito judicial.ott en user\template
+PASS     V51  Dark Castle.ott tiene el estilo 'Separador de escena' (T3.2, P2)
+PASS     V84  Contenido .ott: interlineado 150%, sin estilos ajenos ni textos fijos
+PASS     V85  Caches .pack de las 4 plantillas presentes
+PASS     V86  Autotextos de escritura (finsep/notasesc/findoc) en mytexts
+PASS     V87  contador_overlay.py instalado coincide con el fuente
+PASS     V90  ui_guard.py y ui_manifest.json instalados coinciden con el fuente
+PASS     V60  Ortografia es-PE y sinonimos
+PASS     V61  Nombres propios aprobados validos
+PASS     V62  Tildes aprobadas en acor_es-PE.dat
+PASS     V63  Autotextos legales aprobados en ['mytexts']
+OMITIDO  V64  LanguageTool configurado  -> G6 = a
+PASS     V70  Contraste WCAG sin pares bajos (contraste.py)
+OMITIDO  V71  Dialogos de LibreOffice (oscuros)  -> G10 sin respuesta o no
+PASS     V80  evidencias\fidelidad-obsidian.md existe
+Resumen: 60 PASS, 0 FAIL, 2 OMITIDO, 1 AVISO

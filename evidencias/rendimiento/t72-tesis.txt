@@ -1,0 +1,2 @@
+﻿Tesis (copia): apertura 1.23 s | diseño completo (PDF) 0.51 s | páginas 34
+Memoria de soffice.bin: 92 MB sin documento -> 226 MB con la tesis abierta y diseñada

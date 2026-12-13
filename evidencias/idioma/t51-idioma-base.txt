@@ -1,0 +1,7 @@
+﻿PASS  I01    isValid('sótano') = True
+PASS  I02    isValid('sotano') = False
+PASS  I03    spell('sotano') sugiere 'sótano'  -> sótano, asotano, sotaneo, sotana, solano
+PASS  I04    Sinónimos de 'casa' no vacíos  -> 4 significados; p. ej. apartamento, habitáculo, habitación, alojamiento
+PASS  I05    Silabeo de 'habitación'  -> ha=bi=ta=ción
+PASS  I06    Idioma por defecto de los documentos = Español (Perú)  -> DefaultLocale=''; documento nuevo=es-PE
+FAIL: 0

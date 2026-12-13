@@ -1,0 +1,13 @@
+PASS  F2.2c  generar_standardbar_xml(manifiesto) da los 1218 bytes historicos (equivalencia con el generador retirado)  -> sha256=261d1847550d83320b7bf96a8c16c740d3abccc0b6c3e36d5897b1213bf6511e len=1218
+PASS  F2.2b  sin fallos: crea nodos, escribe las 3 propiedades y confirma una vez  -> n=3 fallos=[] commits=1
+PASS  F2.2b  un setPropertyValue fallido se reune con nombre, no detiene lo demas y exigir eleva SystemExit  -> n=2 fallos=['u/uno.Docked: fallo simulado en Docked'] eleva=True
+PASS  F2.2b  fallos de hasByName y de commitChanges tambien se reunen con nombre  -> n=1 fallos=['u/uno (hasByName): hasByName simulado u/uno', 'commitChanges: commit simulado']
+PASS  F2.2b  un insertByName fallido se reune con nombre y lo demas se escribe  -> n=2 fallos=['u/dos (insertByName): insert simulado u/dos']
+PASS  F2.2b  restaurar fabrica (crear_si_falta=False): nodo ausente se salta sin fallo (rige el valor de fabrica)  -> n=2 fallos=[]
+PASS  A38  Con Writer abierto, reparar-ui aborta (exit 3) sin tocar el XCU  -> exit=3 xcu_intacto=True
+PASS  A37  Tras la pisada, verificar-ui devuelve exit 2 y lista las derivas  -> exit=2 drifts=8
+PASS  A37  reparar-ui restaura la UI y la verificacion final da 0 derivas  -> reparar=0 verificar=0
+PASS  A37  El sandbox reparado abre en Writer con obsidiana + Sifr Dark + formato oculto no contextual y sin reglas  -> esquema='Dark Castle' estilo='sifr_dark_svg' txtV=False txtCS=False rulers=False
+PASS  A37  Tras la sesion de Writer, verificar-ui sigue en 0 (el XCU reescrito se conserva)  -> exit=0
+PASS  F2.2a  Segundo reparar-ui en sandbox limpio es no-op: exit 0, sin respaldo nuevo, hashes iguales y .pack intacto  -> exit=0 respaldos_nuevos=[] hashes_iguales=True pack_intacto=True
+Resumen ui_guard: 0 FAIL

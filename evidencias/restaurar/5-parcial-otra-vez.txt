@@ -1,0 +1,32 @@
+Copia del perfil actual: D:\temp\lo-pruebas\respaldos-prueba\perfil-20261208-131349-antes-de-restaurar
+1/5 Biblioteca Escritura: menú, atajos y barra...
+desinstalado: 0 atajos, 0 menu(s), barra si estaba, motor_py=False y biblioteca Escritura
+nota: se conserva D:\Claude\libreoffice-dark-castle\datos (registro-sprints.csv, respaldos-notas, exportaciones) y tus plantillas; borralo a mano si ya no lo quieres
+2/5 Ajustes de la Fase 1...
+IGUAL     Enabled                              = True
+IGUAL     TimeIntervall                        = 10
+IGUAL     UserAutoSaveEnabled                  = False
+IGUAL     CreateBackup                         = True
+IGUAL     WarnAlienFormat                      = True
+IGUAL     Steps                                = 100
+IGUAL     PickListSize                         = 25
+IGUAL     ShowTipOfTheDay                      = True
+IGUAL     ShowDonation                         = True
+IGUAL     MacroRecorderMode                    = False
+IGUAL     ViewPDFAfterExport                   = False
+IGUAL     TextBoundaries                       = True
+IGUAL     ShowOutlineContentVisibilityButton   = False
+IGUAL     SmoothScroll                         = False
+IGUAL     CharBackgroundToHighlighting         = False
+IGUAL     ReplaceDoubleQuote                   = True
+IGUAL     DoubleQuoteAtStart                   = None
+IGUAL     DoubleQuoteAtEnd                     = None
+Listo (valores de fabrica).
+3/5 Tildes, diccionario personal y autotextos...
+tildes: quitadas 0 entradas
+autotexto: quitadas 0 entradas
+registro: D:\temp\lo-pruebas\aplicado-idioma-restaurar.json
+FAIL: 0
+4/5 Plantillas...
+5/5 Colores del tema Dark Castle...
+Listo: se quitaron las mejoras y el tema Dark Castle quedó como antes de ellas.

@@ -1,0 +1,12 @@
+﻿vuelta 1 antes    UNO listo 3.91 s | Writer listo 4.56 s
+vuelta 1 despues  UNO listo 4.02 s | Writer listo 4.62 s
+vuelta 2 antes    UNO listo 0.46 s | Writer listo 1.16 s
+vuelta 2 despues  UNO listo 0.56 s | Writer listo 1.07 s
+vuelta 3 antes    UNO listo 0.51 s | Writer listo 1.01 s
+vuelta 3 despues  UNO listo 0.46 s | Writer listo 0.97 s
+vuelta 4 antes    UNO listo 0.46 s | Writer listo 0.94 s
+vuelta 4 despues  UNO listo 0.46 s | Writer listo 0.97 s
+
+antes    fria 4.56 s | mediana caliente (vueltas 2-4) 1.01 s
+despues  fria 4.62 s | mediana caliente (vueltas 2-4) 0.97 s
+PASS  T7.1  mediana caliente despues vs antes: -4.3 % (tope +20 %)

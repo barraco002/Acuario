@@ -1,0 +1,50 @@
+﻿Perfil: clon (D:\temp\lo-pruebas\perfil\user) | Gate: sin respuestas
+PASS     V02  registrymodifications.xcu es XML valido
+PASS     V01  LibreOffice 26.2.7.1
+PASS     V03  Tema Dark Castle activo (esquema, apariencia, iconos)
+PASS     V04  Plantilla por defecto de Writer = Dark Castle.ott y existe
+PASS     V10  AutoSave/Enabled = True
+PASS     V11  AutoSave/TimeIntervall = 2
+OMITIDO  V12  AutoSave/UserAutoSaveEnabled = True  -> falta la respuesta G1
+PASS     V13  Document/CreateBackup = True
+PASS     V14  Document/WarnAlienFormat = False
+PASS     V15  Undo/Steps = 500
+PASS     V16  History/PickListSize = 50
+PASS     V17  Misc/ShowTipOfTheDay = False
+PASS     V18  Misc/ShowDonation = False
+PASS     V19  Misc/MacroRecorderMode = True
+PASS     V20  Export/ViewPDFAfterExport = True
+PASS     V21  Display/TextBoundaries = False
+PASS     V22  Display/ShowOutlineContentVisibilityButton = True
+OMITIDO  V23  AutoCorrect/ReplaceDoubleQuote = True  -> falta la respuesta G2
+OMITIDO  V24  AutoCorrect/DoubleQuoteAtStart = 171  -> falta la respuesta G2
+OMITIDO  V25  AutoCorrect/DoubleQuoteAtEnd = 187  -> falta la respuesta G2
+FAIL     V30  Biblioteca Escritura en Mis macros  -> no esta instalada
+OMITIDO  V31  SanearNombre('a/b:c?') = 'a-b-c-'  -> sin biblioteca
+OMITIDO  V32  SinExtension('capitulo.uno.odt') = 'capitulo.uno'  -> sin biblioteca
+OMITIDO  V33  PalabrasDe(doc) = doc.WordCount  -> sin biblioteca
+OMITIDO  V34  ExportarMarkdown crea el .md en la boveda de prueba  -> sin biblioteca
+OMITIDO  V35  QuitarColoresTema deja titulos y enfasis en automatico  -> sin biblioteca
+OMITIDO  V36  MarcaDeTiempo() con formato AAAAMMDD-HHMMSS  -> sin biblioteca
+FAIL     V37  Ctrl+Alt+Shift+F -> ModoConcentracion  -> writer='' global=''
+FAIL     V38  Ctrl+Alt+Shift+S -> SprintDeEscritura  -> writer='' global=''
+FAIL     V39  Ctrl+Alt+Shift+M -> ExportarAObsidian  -> writer='' global=''
+FAIL     V40  Ctrl+Alt+Shift+O -> AbrirNotaDeObsidian  -> writer='' global=''
+FAIL     V41  Ctrl+Alt+Shift+P -> ExportarPDFParaImprimir  -> writer='' global=''
+FAIL     V42  Ctrl+Alt+Shift+T -> AlternarTema  -> writer='' global=''
+FAIL     V43  Ctrl+Alt+Shift+H -> AyudaEscritura  -> writer='' global=''
+FAIL     V44  Ctrl+Alt+- -> InsertarRaya  -> writer='' global=''
+FAIL     V45  Menu Escritura completo  -> no existe el menu Escritura
+PASS     V50  Plantilla Trabajo académico APA 7.ott en user\template
+OMITIDO  V52  Plantilla Manuscrito literario.ott  -> falta la respuesta G7
+OMITIDO  V53  Plantilla Escrito judicial.ott  -> falta la respuesta G7
+PASS     V51  Dark Castle.ott tiene el estilo 'Separador de escena' (T3.2, P2)
+PASS     V60  Ortografia es-PE y sinonimos
+OMITIDO  V61  Nombres propios aprobados validos  -> G4 sin respuesta o no
+OMITIDO  V62  Tildes aprobadas en la autocorreccion  -> G3 sin respuesta o no
+OMITIDO  V63  Autotextos legales aprobados  -> G5 sin respuesta o no
+OMITIDO  V64  LanguageTool configurado  -> G6 = sin respuesta
+OMITIDO  V70  Contraste WCAG sin pares bajos  -> G9 sin respuesta o no
+OMITIDO  V71  Dialogos de LibreOffice (oscuros)  -> G10 sin respuesta o no
+PASS     V80  evidencias\fidelidad-obsidian.md existe
+Resumen: 20 PASS, 10 FAIL, 18 OMITIDO, 0 AVISO

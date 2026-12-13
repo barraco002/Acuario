@@ -1,0 +1,649 @@
+{
+  "version": 1,
+  "descripcion": "Fuente unica de verdad de la UI AQUARIUS (verificar-ui / reparar-ui). Confirmado empiricamente en LibreOffice 26.8.3.1: textobjectbar vive en WriterWindowState (Visible + ContextSensitive), la barra lateral (Sidebar) en WriterWindowState (Visible; el nodo Views swriter/10336 no guarda Visible en esta build) y las reglas en Writer/Layout/Window.",
+  "standardbar_rel": "config/soffice.cfg/modules/swriter/toolbar/standardbar.xml",
+  "standardbar_bloque1": [
+    {
+      "macro": "ModoConcentracion",
+      "texto": "Concentración"
+    },
+    {
+      "macro": "SprintDeEscritura",
+      "texto": "Sprint"
+    },
+    {
+      "macro": "NormalizarTipografia",
+      "texto": "Pulir diálogos"
+    },
+    {
+      "macro": "AnalizarProsa",
+      "texto": "Prosa"
+    }
+  ],
+  "standardbar_bloque2": [
+    ".uno:Save",
+    ".uno:Undo",
+    ".uno:Redo",
+    ".uno:ControlCodes"
+  ],
+  "menubar_rel": "config/soffice.cfg/modules/swriter/menubar/menubar.xml",
+  "menubar_id": "vnd.openoffice.org:CustomMenuEscritura",
+  "menubar_arbol": [
+    {
+      "macro": "ModoConcentracion",
+      "label": "~Modo concentración (Ctrl+Alt+Shift+F)"
+    },
+    {
+      "macro": "SprintDeEscritura",
+      "label": "~Sprint de escritura: iniciar o terminar"
+    },
+    {
+      "macro": "NormalizarTipografia",
+      "label": "Normalizar ~diálogos y tipografía RAE"
+    },
+    {
+      "macro": "AnalizarProsa",
+      "label": "R~adiografía y auditoría de prosa…"
+    },
+    {
+      "macro": "ElegirTipografia",
+      "label": "Elegir ti~pografía del documento…"
+    },
+    {
+      "macro": "ExportarAObsidian",
+      "label": "E~xportar a Obsidian (Markdown fiel)"
+    },
+    {
+      "separador": true
+    },
+    {
+      "submenu": "vnd.openoffice.org:CustomSubmenuEscrituraSprints",
+      "label": "Sprints ~y estadísticas",
+      "items": [
+        {
+          "macro": "EstadisticasSprints",
+          "label": "Estadísticas y racha de sprints…"
+        },
+        {
+          "macro": "ConfigurarMetaDiaria",
+          "label": "Configurar meta diaria de palabras…"
+        },
+        {
+          "macro": "AbrirPanelEstadisticasCalc",
+          "label": "Abrir panel de estadísticas en Calc"
+        }
+      ]
+    },
+    {
+      "submenu": "vnd.openoffice.org:CustomSubmenuEscrituraRevision",
+      "label": "Re~visión",
+      "items": [
+        {
+          "macro": "LeerEnVoz",
+          "label": "Leer en voz alta (selección o párrafo)"
+        },
+        {
+          "macro": "CortarADescartes",
+          "label": "Cortar a descartes (Scrapbook)"
+        },
+        {
+          "macro": "RestablecerTintaAutomatica",
+          "label": "Restablecer ~tinta automática"
+        },
+        {
+          "macro": "RevisarTesisUNFV",
+          "label": "Revisar tesis UNFV (~gate del asesor)…"
+        }
+      ]
+    },
+    {
+      "submenu": "vnd.openoffice.org:CustomSubmenuEscrituraDocumento",
+      "label": "Document~o",
+      "items": [
+        {
+          "macro": "AlternarLienzoContinuo",
+          "label": "~Lienzo continuo (ocultar saltos de página)"
+        },
+        {
+          "macro": "AlternarColumna",
+          "label": "Columna centrada (ancho de lectura)"
+        },
+        {
+          "macro": "Inmersivo",
+          "label": "~Inmersivo (concentración + lienzo continuo)"
+        },
+        {
+          "macro": "AlternarContador",
+          "label": "Contador flotante de palabras (Ctrl+Alt+Shift+C)"
+        },
+        {
+          "separador": true
+        },
+        {
+          "macro": "InsertarSeparadorEscena",
+          "label": "Insertar separador de ~escena (* * *)"
+        },
+        {
+          "macro": "InsertarRaya",
+          "label": "Insertar raya de diálogo —"
+        }
+      ]
+    },
+    {
+      "submenu": "vnd.openoffice.org:CustomSubmenuEscrituraExportar",
+      "label": "~Exportar",
+      "items": [
+        {
+          "macro": "AbrirNotaDeObsidian",
+          "label": "~Abrir nota de Obsidian…"
+        },
+        {
+          "macro": "ExportarPDFParaImprimir",
+          "label": "PDF limpio para imprimir"
+        },
+        {
+          "macro": "ExportarManuscrito",
+          "label": "PDF manuscrito para enviar"
+        },
+        {
+          "macro": "ExportarAEPUB",
+          "label": "Exportar a EPU~B (Lunaria / Calibre)…"
+        }
+      ]
+    },
+    {
+      "submenu": "vnd.openoffice.org:CustomSubmenuEscrituraPlantillas",
+      "label": "Plant~illas",
+      "items": [
+        {
+          "macro": "NuevoTrabajoAPA",
+          "label": "~Nuevo trabajo APA 7…"
+        },
+        {
+          "macro": "NuevoManuscrito",
+          "label": "Nuevo manus~crito literario…",
+          "si_g7": true
+        },
+        {
+          "macro": "NuevoEscritoJudicial",
+          "label": "Nuevo escrito ~judicial…",
+          "si_g7": true
+        }
+      ]
+    },
+    {
+      "separador": true
+    },
+    {
+      "submenu": "vnd.openoffice.org:CustomSubmenuEscrituraAquarius",
+      "label": "A~QUARIUS",
+      "items": [
+        {
+          "macro": "AlternarTema",
+          "label": "Tema claro u ~oscuro"
+        },
+        {
+          "macro": "VerificarRepararUI",
+          "label": "~Verificar / Reparar UI AQUARIUS…"
+        },
+        {
+          "macro": "AyudaEscritura",
+          "label": "A~yuda de Escritura"
+        }
+      ]
+    }
+  ],
+  "xcu_leaf": [
+    {
+      "path": "/org.openoffice.Office.UI/ColorScheme",
+      "name": "CurrentColorScheme",
+      "value": "AQUARIUS"
+    },
+    {
+      "path": "/org.openoffice.Office.Common/Misc",
+      "name": "SymbolStyle",
+      "value": "sifr_dark_svg"
+    },
+    {
+      "path": "/org.openoffice.Office.Common/Appearance",
+      "name": "LibreOfficeTheme",
+      "value": "1"
+    },
+    {
+      "path": "/org.openoffice.Office.Common/Appearance",
+      "name": "ApplicationAppearance",
+      "value": "2"
+    },
+    {
+      "path": "/org.openoffice.Office.Writer/Layout/Window",
+      "name": "ShowRulers",
+      "value": "false"
+    },
+    {
+      "path": "/org.openoffice.Office.Writer/Layout/Window",
+      "name": "HorizontalRuler",
+      "value": "false"
+    },
+    {
+      "path": "/org.openoffice.Office.Writer/Layout/Window",
+      "name": "VerticalRuler",
+      "value": "false"
+    },
+    {
+      "path": "/org.openoffice.Office.Views/Windows/org.openoffice.Office.Views:WindowType['swriter/10336']",
+      "name": "Visible",
+      "value": "false"
+    }
+  ],
+  "xcu_scheme": {
+    "path": "/org.openoffice.Office.UI/ColorScheme/ColorSchemes",
+    "node": "AQUARIUS",
+    "hijos": [
+      {
+        "node": "DocColor",
+        "prop": "Color",
+        "value": "857115"
+      },
+      {
+        "node": "AppBackground",
+        "prop": "Color",
+        "value": "857115"
+      },
+      {
+        "node": "DocBoundaries",
+        "prop": "Color",
+        "value": "2503742"
+      },
+      {
+        "node": "TableBoundaries",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "FontColor",
+        "prop": "Color",
+        "value": "14214888"
+      },
+      {
+        "node": "Links",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "LinksVisited",
+        "prop": "Color",
+        "value": "9418968"
+      },
+      {
+        "node": "Spell",
+        "prop": "Color",
+        "value": "15895435"
+      },
+      {
+        "node": "Grammar",
+        "prop": "Color",
+        "value": "7981027"
+      },
+      {
+        "node": "SmartTags",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "Shadow",
+        "prop": "Color",
+        "value": "857115"
+      },
+      {
+        "node": "WriterTextGrid",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "WriterFieldShadings",
+        "prop": "Color",
+        "value": "1121059"
+      },
+      {
+        "node": "WriterIdxShadings",
+        "prop": "Color",
+        "value": "1121059"
+      },
+      {
+        "node": "WriterDirectCursor",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "WriterSectionBoundaries",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "WriterHeaderFooterMark",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "WriterPageBreaks",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "WriterNonPrintChars",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "CalcGrid",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "CalcCellFocus",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "CalcPageBreak",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "CalcPageBreakManual",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "CalcPageBreakAutomatic",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "CalcTextOverflow",
+        "prop": "Color",
+        "value": "15895435"
+      },
+      {
+        "node": "CalcComments",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "CalcDetective",
+        "prop": "Color",
+        "value": "7981027"
+      },
+      {
+        "node": "CalcDetectiveError",
+        "prop": "Color",
+        "value": "15895435"
+      },
+      {
+        "node": "CalcReference",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "CalcNotesBackground",
+        "prop": "Color",
+        "value": "1121059"
+      },
+      {
+        "node": "CalcValue",
+        "prop": "Color",
+        "value": "8246215"
+      },
+      {
+        "node": "CalcFormula",
+        "prop": "Color",
+        "value": "8246215"
+      },
+      {
+        "node": "CalcText",
+        "prop": "Color",
+        "value": "14214888"
+      },
+      {
+        "node": "CalcProtectedBackground",
+        "prop": "Color",
+        "value": "1121059"
+      },
+      {
+        "node": "DrawGrid",
+        "prop": "Color",
+        "value": "6122357"
+      },
+      {
+        "node": "WindowColor",
+        "prop": "Color",
+        "value": "857115"
+      },
+      {
+        "node": "WindowTextColor",
+        "prop": "Color",
+        "value": "14148325"
+      },
+      {
+        "node": "BaseColor",
+        "prop": "Color",
+        "value": "1121059"
+      },
+      {
+        "node": "ButtonColor",
+        "prop": "Color",
+        "value": "1450540"
+      },
+      {
+        "node": "ButtonTextColor",
+        "prop": "Color",
+        "value": "14148325"
+      },
+      {
+        "node": "AccentColor",
+        "prop": "Color",
+        "value": "1531496"
+      },
+      {
+        "node": "DisabledColor",
+        "prop": "Color",
+        "value": "1121059"
+      },
+      {
+        "node": "DisabledTextColor",
+        "prop": "Color",
+        "value": "9676205"
+      },
+      {
+        "node": "ShadowColor",
+        "prop": "Color",
+        "value": "857115"
+      },
+      {
+        "node": "SeparatorColor",
+        "prop": "Color",
+        "value": "2503742"
+      },
+      {
+        "node": "FaceColor",
+        "prop": "Color",
+        "value": "857115"
+      },
+      {
+        "node": "ActiveColor",
+        "prop": "Color",
+        "value": "1780277"
+      },
+      {
+        "node": "ActiveTextColor",
+        "prop": "Color",
+        "value": "14214888"
+      },
+      {
+        "node": "ActiveBorderColor",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "FieldColor",
+        "prop": "Color",
+        "value": "1121059"
+      },
+      {
+        "node": "MenuBarColor",
+        "prop": "Color",
+        "value": "857115"
+      },
+      {
+        "node": "MenuBarTextColor",
+        "prop": "Color",
+        "value": "14148325"
+      },
+      {
+        "node": "MenuBarHighlightColor",
+        "prop": "Color",
+        "value": "1450540"
+      },
+      {
+        "node": "MenuBarHighlightTextColor",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "MenuColor",
+        "prop": "Color",
+        "value": "1121059"
+      },
+      {
+        "node": "MenuTextColor",
+        "prop": "Color",
+        "value": "14148325"
+      },
+      {
+        "node": "MenuHighlightColor",
+        "prop": "Color",
+        "value": "1450540"
+      },
+      {
+        "node": "MenuHighlightTextColor",
+        "prop": "Color",
+        "value": "9427124"
+      },
+      {
+        "node": "MenuBorderColor",
+        "prop": "Color",
+        "value": "2503742"
+      },
+      {
+        "node": "InactiveColor",
+        "prop": "Color",
+        "value": "857115"
+      },
+      {
+        "node": "InactiveTextColor",
+        "prop": "Color",
+        "value": "11058884"
+      },
+      {
+        "node": "InactiveBorderColor",
+        "prop": "Color",
+        "value": "2503742"
+      },
+      {
+        "node": "Author1",
+        "prop": "Color",
+        "value": "9150131"
+      },
+      {
+        "node": "Author2",
+        "prop": "Color",
+        "value": "14056829"
+      },
+      {
+        "node": "Author3",
+        "prop": "Color",
+        "value": "8429670"
+      },
+      {
+        "node": "Author4",
+        "prop": "Color",
+        "value": "13534541"
+      },
+      {
+        "node": "Author5",
+        "prop": "Color",
+        "value": "11037575"
+      },
+      {
+        "node": "Author6",
+        "prop": "Color",
+        "value": "9346608"
+      },
+      {
+        "node": "Author7",
+        "prop": "Color",
+        "value": "12548416"
+      },
+      {
+        "node": "Author8",
+        "prop": "Color",
+        "value": "6979520"
+      },
+      {
+        "node": "Author9",
+        "prop": "Color",
+        "value": "5219235"
+      },
+      {
+        "node": "Links",
+        "prop": "IsVisible",
+        "value": "true"
+      },
+      {
+        "node": "LinksVisited",
+        "prop": "IsVisible",
+        "value": "true"
+      },
+      {
+        "node": "Shadow",
+        "prop": "IsVisible",
+        "value": "false"
+      }
+    ]
+  },
+  "xcu_states": [
+    {
+      "resource": "private:resource/toolbar/standardbar",
+      "props": {
+        "Visible": "true",
+        "Docked": "true"
+      }
+    },
+    {
+      "resource": "private:resource/toolbar/textobjectbar",
+      "props": {
+        "Visible": "false",
+        "ContextSensitive": "false"
+      }
+    },
+    {
+      "resource": "private:resource/toolbar/formattingobjectbar",
+      "props": {
+        "Visible": "false"
+      }
+    },
+    {
+      "resource": "private:resource/sidebar/sidebar",
+      "props": {
+        "Visible": "false"
+      }
+    }
+  ],
+  "states_path": "/org.openoffice.Office.UI.WriterWindowState/UIElements/States",
+  "xcu_data_token": {
+    "comentario": "El SidebarController lee la visibilidad del blob UserData de swriter/10336: token V2,V = visible, V2,H = oculto (confirmado empiricamente en 26.8.3.1). Solo se toca ese token; la geometria del blob la escribe LibreOffice.",
+    "path": "/org.openoffice.Office.Views/Windows/org.openoffice.Office.Views:WindowType['swriter/10336']/UserData",
+    "name": "Data",
+    "prefijo_ok": "V2,H,"
+  }
+}

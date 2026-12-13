@@ -1,0 +1,46 @@
+﻿PASS  A01  Puente Obsidian: conserva los 12 rasgos y es 100 % estable en 2.ª vuelta (v1 == v2)
+PASS  A02  Normalizador RAE: corrige rayas/incisos/¡/…/N.°, conserva cursivas y deshace con 1 Ctrl+Z
+PASS  A03  Separador de escena + Radiografía de prosa (escenas, diálogo %, ecos, INFLESZ y frecuencia)
+PASS  A05  AlternarLienzoEn activa y restaura HideWhitespace (lienzo continuo tipo Obsidian)
+PASS  A06  CambiarTema adapta estilos abiertos (#BAE67E <-> #2D6A1E sin ensuciar) y QuitarColoresTema limpia formato directo
+PASS  A07  Sprint en vivo (S2) + meta diaria (65 %) + racha (2 días) + panel Calc .ods con gráfico (S3)
+PASS  A08  ExportarEPUBEn genera EPUB 3 válido sin colores de fondo oscuro (#BAE67E eliminado)
+PASS  A09  RevisarTesisEn ejecuta el gate UNFV (0 FALLOS) sin tocar el archivo .docx abierto
+PASS  A10  Elegir tipografía: cambia estilos (Georgia), respeta el formato directo, marca modificado y es idempotente
+PASS  A11  Puente v3.1: tareas, setext, cercas adyacentes y separador *** sobreviven 2 vueltas estables
+PASS  A12  Tipografía: NombresTipografiasEn (Basic) y lista_tipografias (motor) coinciden
+PASS  A13  Normalizador: corrige tablas y notas al pie, y todo se deshace con 1 Ctrl+Z
+PASS  A14  RespaldarNota rota a 50 respaldos (conserva los mas recientes) sin bloquear la copia
+PASS  A15  Leer en voz alta: modo simular construye la orden SAPI sin sonar
+PASS  A16  Inmersivo: activa lienzo continuo y al salir lo restaura
+PASS  A17  Columna centrada: activa estilo de pagina (ancho util ~15 cm) y restaura el original
+PASS  A18  Radiografía v2: anáforas, nombres propios frecuentes y muletillas desde datos\muletillas.txt
+PASS  A19  Normalizador: comillas rectas balanceadas a «» y medida en pulgadas intacta
+PASS  A20  ExportarManuscritoEn genera un PDF valido en la ruta pedida
+autotexto escritura: finsep, notasesc, findoc en mytexts*2
+autotexto escritura: finsep, notasesc, findoc en mytexts*2
+PASS  A21  Autotextos de escritura: finsep/notasesc/findoc en mytexts, F3 expande y reaplicar no choca
+PASS  A22  Sprint por palabras: arranca en modo palabras y se auto-detiene al cumplirlas
+PASS  A23  Contador (motor): emite palabras/seleccion a JSON con throttle y detener limpia
+PASS  A24  Radiografia: no modifica texto/formato (CharColor/CharPosture/CharBackColor) ni ensucia Modified/Deshacer
+PASS  A25  Comillas: anidadas a nivel 2, codigo intacto, abiertas sin cerrar intactas
+PASS  A26  Informe HTML v3: ecos ventana-50 por raiz, ritmo y oraciones extensas, documento intacto
+PASS  A27  Cortar a descartes: guarda con capitulo en descartes.md, borra y Ctrl+Z lo devuelve
+PASS  A28  Cierre de sprint: linea JSONL (fecha/minutos/palabras/archivo) + copia fechada en backups/
+PASS  A29  Paleta obsidiana: Doc/App #141416, Shadow invisible, DocBoundaries #1E1E24, FontColor ratio >= 7
+PASS  A30  Barra estandar podada: exactamente 8 controles (4 de escritura + 4 esenciales), 1 separador, sin oficina
+PASS  A31  Geometria limpia: documento nuevo abre sin reglas (y sin lateral si aplica)
+PASS  A32  Concentracion: snapshot persistido, spell off dentro, restauracion exacta y recuperacion tras cierre anomalo
+PASS  A34  Pulir dialogos: guion inicial, incisos, --, …, dobles espacios; codigo intacto
+PASS  A35  Cabecera limpia: standardbar visible; textobjectbar oculta y NO contextual; sin reglas ni lateral
+PASS  A36  Menu Escritura completo: Tipografia, ***, A Obsidian, PDF, Restablecer tinta y Verificar/Reparar UI
+PASS  A39  Tinta invisible saneada a Automatico (porciones y estilo oscuro), cursiva/negrita intactas y 1 solo Ctrl+Z revierte las porciones
+PASS  A41  Limpieza de colores del tema alcanza encabezado y nota al pie (PDF/EPUB limpios)
+PASS  A42  Postprocesador Obsidian: wikienlace de prosa restaurado y bloque de codigo literal intacto
+PASS  A43  Normalizador RAE: corrige la prosa pero deja literal el parrafo con codigo en linea
+FAIL  A44  Puente Obsidian: notas al pie multilinea (indentadas, 2 parrafos y perezosa) estables en 2 vueltas  -> faltan=['[^b]: Nota corta\nque sigue en linea perezosa.'] v1==v2:True v1='Texto con dos notas[^a] y otra[^b].\n\n[^a]: Primera linea de la nota.\n    Segunda linea indentada.\n\n    Segundo parrafo de la misma nota.\n\n[^b]: Nota corta\u2060 que sigue en linea perezosa.\n\nParrafo final fuera de las notas.\n'
+PASS  A45  Lenguajes de bloques cercados anclados por contenido; sin firmas y con otro conteo no se reasignan
+FAIL  A46  Radiografia: el informe HTML repite la estructura real (titulos/escenas), no la de un texto plano  -> msg='VOLUMEN Y RITMO\n• Palabras: 25  (~0.1 págs. de libro · ~1 min de lectura)\n• Balance voz: 0.0 % diálogo  /  100.0 % narración\n• Oraciones: media de 7.0 palabras (0 mayores de 45 pal.)\n• Legibilidad INF' html_tiene_2tit=False
+PASS  A47  Inmersivo independiente por ventana (entrar en B con A activo no sale de nada)
+PASS  A48  Concentracion en 2 ventanas: el corrector sigue apagado mientras quede una y vuelve al salir la ultima
+Resumen avanzadas: 2 FAIL
