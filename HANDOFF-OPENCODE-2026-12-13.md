@@ -32,7 +32,7 @@ https://github.com/barraco002/LibreOffice-Aquarius
         git checkout -b depuracion-2026-12-13 acuario/depuracion-2026-12-13
    git merge --ff-only acuario/depuracion-2026-12-13
    git log --oneline -3
-     -> arriba debe verse b596eea y luego dc62762.
+     -> arriba debe verse el commit del handoff, luego b596eea y luego dc62762.
 
 2) QUÉ CAMBIA (para que sepas qué mirar)
    a) mejoras\lanzador_aquarius.py: al arrancar, verificar-ui ya no abre otro python.exe;
