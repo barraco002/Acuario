@@ -1,0 +1,130 @@
+# Pruebas de Acuario en Windows, sin la PC.
+#
+# En cada push (cualquier rama) y a mano (Actions › pruebas › Run workflow, o por la API):
+#   las pruebas que no necesitan LibreOffice, con el Python del sistema (lanzador, píldora, guardas, identidad).
+# A mano y marcando «clon»: experimento que instala LibreOffice en el runner, arma un perfil clon desde cero
+#   (ajustes, tema, plantillas, idioma, autotextos, Escritura) y corre verificar, probar_avanzadas y probar_ui_guard.
+#   No es el clon de tu perfil real: sirve para cazar errores de código, no para dar por bueno tu perfil.
+# Nunca toca tu PC ni tu perfil: todo pasa en una máquina de GitHub que se borra al terminar. Repo público: sin costo.
+name: pruebas
+
+on:
+  push:
+    branches: ['**']
+  workflow_dispatch:
+    inputs:
+      rama:
+        description: Rama, etiqueta o commit que se prueba
+        default: main
+      clon:
+        description: Experimento con LibreOffice instalado en la nube (unos 15 minutos)
+        type: boolean
+        default: false
+
+concurrency:
+  group: pruebas-${{ inputs.rama || github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  sin-libreoffice:
+    name: Pruebas sin LibreOffice
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults: { run: { shell: pwsh } }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.rama || github.ref }}' }
+      - uses: actions/setup-python@v5
+        with: { python-version: '3.12' }
+      - name: Correr
+        env: { PYTHONIOENCODING: utf-8, PYTHONUTF8: '1' }
+        run: |
+          # Cada prueba con los códigos que necesitan LibreOffice o un perfil real: en la nube no aplican y no cuentan.
+          $pruebas = @(
+            @{ args = @('herramientas\probar_lanzador.py'); fuera = 'L09[ab]'; por = 'L09a-b piden un perfil real de LibreOffice' },
+            @{ args = @('herramientas\probar_overlay.py'); fuera = $null },
+            @{ args = @('herramientas\rendimiento.py', '--sonda-guardas'); fuera = $null },
+            @{ args = @('herramientas\probar_aquarius.py'); fuera = 'AQ0[789]'; por = 'AQ07-09 piden el clon instalado' },
+            @{ args = @('herramientas\probar_powerhouse.py'); fuera = $null; por = 'Suite unitaria Powerhouse v2' }
+          )
+          $resumen = @('### Acuario · pruebas sin LibreOffice · ' + (git rev-parse --short HEAD), '', '| Prueba | FAIL | Nota |', '|---|---|---|')
+          $mal = 0
+          foreach ($p in $pruebas) {
+            $nombre = $p.args -join ' '
+            if (-not (Test-Path $p.args[0])) { $resumen += "| $nombre | - | no existe en esta rama |"; continue }
+            "::group::$nombre"
+            & python @($p.args) 2>&1 | Tee-Object -Variable salida
+            $code = $LASTEXITCODE
+            "::endgroup::"
+            $todas = @($salida | ForEach-Object { "$_" } | Where-Object { $_ -match '^\s*FAIL\s+[A-Z]+\d' })
+            $lineas = if ($p.fuera) { @($todas | Where-Object { $_ -notmatch "FAIL\s+$($p.fuera)\b" }) } else { $todas }
+            # Si el script murió sin listar fallos (por ejemplo un error de Python), cuenta su código de salida.
+            $fallos = if ($todas.Count -eq 0 -and $code -ne 0) { $code } else { $lineas.Count }
+            $resumen += "| $nombre | $fallos | $($p.por) |"
+            $lineas | ForEach-Object { "::error::$($p.args[0]): $_" }
+            if ($fallos -ne 0) { $mal++ }
+          }
+          $resumen | Out-File -Append -Encoding utf8 $env:GITHUB_STEP_SUMMARY
+          exit [int]($mal -ne 0)
+
+  clon:
+    name: Experimento con LibreOffice en la nube
+    if: github.event_name == 'workflow_dispatch' && inputs.clon
+    runs-on: windows-latest
+    timeout-minutes: 45
+    continue-on-error: true
+    defaults: { run: { shell: pwsh } }
+    env: { PYTHONIOENCODING: utf-8, PYTHONUTF8: '1' }
+    steps:
+      - uses: actions/checkout@v4
+        with: { ref: '${{ inputs.rama }}' }
+      - name: Instalar LibreOffice y ponerlo en D:\LibreOffice
+        run: |
+          choco install libreoffice-fresh -y --no-progress
+          $lo = 'C:\Program Files\LibreOffice'
+          if (-not (Test-Path "$lo\program\python.exe")) { throw "LibreOffice no quedó en $lo" }
+          New-Item -ItemType Junction -Path 'D:\LibreOffice' -Target $lo | Out-Null
+          New-Item -ItemType Directory -Force 'D:\temp\lo-pruebas', 'D:\temp\boveda-nube', 'D:\temp\datos-nube' | Out-Null
+          & 'D:\LibreOffice\program\soffice.exe' --version
+      # Arma un clon desde cero con los mismos pasos que tu perfil: ajustes, tema AQUARIUS, plantillas, idioma,
+      # autotextos y Escritura. Si un paso falla, los demás siguen, para ver todo en una sola corrida.
+      - name: Crear el perfil clon vacío
+        run: |
+          & 'D:\LibreOffice\program\soffice.exe' --headless --norestore --terminate_after_init '-env:UserInstallation=file:///D:/temp/lo-pruebas/perfil'
+          Start-Sleep 5
+          Get-ChildItem D:\temp\lo-pruebas\perfil\user | Select-Object -First 10 Name
+      - name: Ajustes
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe mejoras\aplicar_ajustes.py --perfil clon
+      - name: Tema AQUARIUS
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe aplicar_tema.py --perfil D:\temp\lo-pruebas\perfil\user
+      - name: Plantillas
+        continue-on-error: true
+        run: |
+          D:\LibreOffice\program\python.exe crear_plantilla.py --perfil clon --tema dark-castle
+          D:\LibreOffice\program\python.exe crear_plantilla.py --perfil clon --tema aquarius --fijar-por-defecto
+          D:\LibreOffice\program\python.exe mejoras\crear_plantilla_apa.py --perfil clon
+          D:\LibreOffice\program\python.exe mejoras\crear_plantilla_manuscrito.py --perfil clon
+          D:\LibreOffice\program\python.exe mejoras\crear_plantilla_judicial.py --perfil clon
+      - name: Idioma
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe mejoras\aplicar_idioma.py --perfil clon --forzar --sin-pruebas
+      - name: Autotextos
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe mejoras\aplicar_autotexto_escritura.py --perfil clon
+      - name: Instalar Escritura
+        continue-on-error: true
+        run: D:\LibreOffice\program\python.exe mejoras\instalar_escritura.py --perfil clon --boveda D:\temp\boveda-nube --datos D:\temp\datos-nube
+      - name: verificar.py
+        if: always()
+        run: D:\LibreOffice\program\python.exe herramientas\verificar.py --perfil clon
+      - name: probar_avanzadas.py
+        if: always()
+        run: D:\LibreOffice\program\python.exe herramientas\probar_avanzadas.py --perfil clon
+      - name: probar_ui_guard.py
+        if: always()
+        run: D:\LibreOffice\program\python.exe herramientas\probar_ui_guard.py

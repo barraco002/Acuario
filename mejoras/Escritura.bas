@@ -461,6 +461,14 @@ Sub BorrarEstadoConc()
 	On Error GoTo 0
 End Sub
 
+Function ModoRibbonActivo() As Boolean
+	Dim sModo As String
+	On Error Resume Next
+	sModo = CStr(NodoConfig("/org.openoffice.Office.UI.ToolbarMode/Applications/Writer").Active)
+	On Error GoTo 0
+	ModoRibbonActivo = (InStr(LCase(sModo), "notebookbar") > 0 Or sModo = "Tabbed" Or sModo = "TabbedCompact" Or sModo = "GroupedbarCompact" Or sModo = "GroupedbarFull" Or sModo = "ContextualSingle" Or sModo = "ContextualGroups")
+End Function
+
 Function RestaurarDesdeEstadoConc(oDoc As Object, oLM As Object, oVS As Object) As Boolean
 	' Restauracion comprobable desde el snapshot persistido. Acepta v2 y v1 heredado (sin
 	' "version": scroll visible, lienzo con espacios y sin lista de elementos por defecto);
@@ -469,9 +477,10 @@ Function RestaurarDesdeEstadoConc(oDoc As Object, oLM As Object, oVS As Object) 
 	' corrector como en el snapshot); borra el JSON unicamente en ese caso.
 	Dim nVer As Long, bSpellE As Boolean, bSidebarE As Boolean, bRulersE As Boolean, bScrollE As Boolean, bHideE As Boolean
 	Dim sElems As String, aElems As Variant, r As Variant
-	Dim bMenuOk As Boolean, bStdOk As Boolean, bStatusOk As Boolean, bSpellOk As Boolean
+	Dim bMenuOk As Boolean, bStdOk As Boolean, bStatusOk As Boolean, bSpellOk As Boolean, bRibbon As Boolean
 	On Error Resume Next
 	RestaurarDesdeEstadoConc = False
+	bRibbon = ModoRibbonActivo()
 	nVer = ValorEstadoConc("version")
 	If nVer > 2 Then
 		RegistrarFalloConc("RestaurarDesdeEstadoConc snapshot version=" & nVer & " no soportada (maximo 2); snapshot conservado")
@@ -488,11 +497,13 @@ Function RestaurarDesdeEstadoConc(oDoc As Object, oLM As Object, oVS As Object) 
 	If ValorEstadoConc("hidews") = -1 Then bHideE = False Else bHideE = (ValorEstadoConc("hidews") = 1)
 	sElems = ValorTextoEstadoConc("elementos")
 	FijarConfigBool("/org.openoffice.Office.Linguistic/SpellChecking", "IsSpellAuto", bSpellE)
-	' Modo Normal = menu, barra estandar y barra de estado visibles, siempre.
-	oLM.createElement("private:resource/menubar/menubar")
-	oLM.showElement("private:resource/menubar/menubar")
-	oLM.createElement("private:resource/toolbar/standardbar")
-	oLM.showElement("private:resource/toolbar/standardbar")
+	' Modo Normal = barra de estado siempre visible; en modo clasico/Aquarius tambien menu y standardbar.
+	If Not bRibbon Then
+		oLM.createElement("private:resource/menubar/menubar")
+		oLM.showElement("private:resource/menubar/menubar")
+		oLM.createElement("private:resource/toolbar/standardbar")
+		oLM.showElement("private:resource/toolbar/standardbar")
+	End If
 	oLM.createElement("private:resource/statusbar/statusbar")
 	oLM.showElement("private:resource/statusbar/statusbar")
 	If sElems <> "" Then
@@ -506,9 +517,14 @@ Function RestaurarDesdeEstadoConc(oDoc As Object, oLM As Object, oVS As Object) 
 	oVS.ShowHoriScrollBar = bScrollE
 	oVS.HideWhitespace = bHideE
 	On Error GoTo 0
-	bMenuOk = ElementoCreado(oLM, "private:resource/menubar/menubar") And VisibleLM(oLM, "private:resource/menubar/menubar")
-	bStdOk = ElementoCreado(oLM, "private:resource/toolbar/standardbar") And _
-		(VisibleLM(oLM, "private:resource/toolbar/standardbar") Or StdBarConfigVisible())
+	If bRibbon Then
+		bMenuOk = True
+		bStdOk = True
+	Else
+		bMenuOk = ElementoCreado(oLM, "private:resource/menubar/menubar") And VisibleLM(oLM, "private:resource/menubar/menubar")
+		bStdOk = ElementoCreado(oLM, "private:resource/toolbar/standardbar") And _
+			(VisibleLM(oLM, "private:resource/toolbar/standardbar") Or StdBarConfigVisible())
+	End If
 	bStatusOk = ElementoCreado(oLM, "private:resource/statusbar/statusbar") And VisibleLM(oLM, "private:resource/statusbar/statusbar")
 	bSpellOk = (LeerConfigBool("/org.openoffice.Office.Linguistic/SpellChecking", "IsSpellAuto", Not bSpellE) = bSpellE)
 	If bMenuOk And bStdOk And bStatusOk And bSpellOk And oVS.ShowRulers = bRulersE _
@@ -529,12 +545,13 @@ Function ConcentracionEn(oDoc As Object) As Boolean
 	' Bugfix v3: si LibreOffice se cerro en modo concentracion y al reabrir gMarcos esta vacio pero menubar
 	' y statusbar siguen ocultos, recupera las barras estandar en vez de dejar al usuario atrapado sin menu.
 	Dim oCtrl As Object, oMarco As Object, oLM As Object, oVS As Object, k As Long, bLateral As Boolean
-	Dim bSinEspacios As Boolean
+	Dim bSinEspacios As Boolean, bRibbon As Boolean
 	On Local Error GoTo ConcFallo
 	oCtrl = oDoc.getCurrentController()
 	oMarco = oCtrl.getFrame()
 	oLM = oMarco.LayoutManager
 	oVS = oCtrl.getViewSettings()
+	bRibbon = ModoRibbonActivo()
 	k = IndiceMarco(oMarco)
 	If k = -1 Then
 		' El snapshot JSON es de la PRIMERA ventana que entro y se conserva mientras quede alguna en
@@ -560,7 +577,7 @@ Function ConcentracionEn(oDoc As Object) As Boolean
 			If aPre(iPre).ResourceURL = "private:resource/menubar/menubar" Then bMenuCreado = True
 			If aPre(iPre).ResourceURL = "private:resource/statusbar/statusbar" Then bStatusCreado = True
 		Next iPre
-		If (bMenuCreado And Not VisibleLM(oLM, "private:resource/menubar/menubar")) Or _
+		If ((Not bRibbon) And bMenuCreado And Not VisibleLM(oLM, "private:resource/menubar/menubar")) Or _
 		   (bStatusCreado And Not VisibleLM(oLM, "private:resource/statusbar/statusbar")) Then
 			Dim aRec As Variant, r As Variant
 			aRec = Array("private:resource/menubar/menubar", "private:resource/toolbar/standardbar", _
@@ -701,13 +718,14 @@ Function ConcentracionEn(oDoc As Object) As Boolean
 			oVS.HideWhitespace = aEstado(4)
 			On Local Error GoTo ConcFallo
 		End If
-		' Modo Normal = menu, barra estandar y barra de estado visibles, siempre
-		' (aunque al entrar aun no estuvieran creados).
+		' Modo Normal = barra de estado siempre visible; en clasico/Aquarius tambien menu y standardbar.
 		On Error Resume Next
-		oLM.createElement("private:resource/menubar/menubar")
-		oLM.showElement("private:resource/menubar/menubar")
-		oLM.createElement("private:resource/toolbar/standardbar")
-		oLM.showElement("private:resource/toolbar/standardbar")
+		If Not bRibbon Then
+			oLM.createElement("private:resource/menubar/menubar")
+			oLM.showElement("private:resource/menubar/menubar")
+			oLM.createElement("private:resource/toolbar/standardbar")
+			oLM.showElement("private:resource/toolbar/standardbar")
+		End If
 		oLM.createElement("private:resource/statusbar/statusbar")
 		oLM.showElement("private:resource/statusbar/statusbar")
 		On Local Error GoTo ConcFallo
@@ -717,11 +735,16 @@ Function ConcentracionEn(oDoc As Object) As Boolean
 			' El JSON solo se borra si esta ventana quedo verificada en Normal; si no,
 			' se conserva y la siguiente pulsacion lo recupera como huerfano.
 			Dim bSalOk As Boolean
-			bSalOk = ElementoCreado(oLM, "private:resource/menubar/menubar") And VisibleLM(oLM, "private:resource/menubar/menubar") _
-				And ElementoCreado(oLM, "private:resource/toolbar/standardbar") And _
-				(VisibleLM(oLM, "private:resource/toolbar/standardbar") Or StdBarConfigVisible()) _
-				And ElementoCreado(oLM, "private:resource/statusbar/statusbar") And VisibleLM(oLM, "private:resource/statusbar/statusbar") _
-				And oVS.ShowRulers = aEstado(1) And oVS.ShowHoriScrollBar = aEstado(2)
+			If bRibbon Then
+				bSalOk = ElementoCreado(oLM, "private:resource/statusbar/statusbar") And VisibleLM(oLM, "private:resource/statusbar/statusbar") _
+					And oVS.ShowRulers = aEstado(1) And oVS.ShowHoriScrollBar = aEstado(2)
+			Else
+				bSalOk = ElementoCreado(oLM, "private:resource/menubar/menubar") And VisibleLM(oLM, "private:resource/menubar/menubar") _
+					And ElementoCreado(oLM, "private:resource/toolbar/standardbar") And _
+					(VisibleLM(oLM, "private:resource/toolbar/standardbar") Or StdBarConfigVisible()) _
+					And ElementoCreado(oLM, "private:resource/statusbar/statusbar") And VisibleLM(oLM, "private:resource/statusbar/statusbar") _
+					And oVS.ShowRulers = aEstado(1) And oVS.ShowHoriScrollBar = aEstado(2)
+			End If
 			If UBound(aEstado) >= 4 Then bSalOk = bSalOk And (oVS.HideWhitespace = aEstado(4))
 			If UBound(aEstado) >= 5 Then bSalOk = bSalOk And _
 				(LeerConfigBool("/org.openoffice.Office.Linguistic/SpellChecking", "IsSpellAuto", Not CBool(aEstado(5))) = CBool(aEstado(5)))
@@ -1189,9 +1212,70 @@ End Function
 
 Sub LeerEnVoz
 	If Not EsWriter() Then Exit Sub
-	Dim sRes As String
-	sRes = LeerEnVozEn(ThisComponent)
-	If Left(sRes, 5) = "Error" Then MsgBox sRes, 48, "Leer en voz alta"
+	Dim v As Variant
+	v = MotorPy("leer_en_voz_toggle", Array(ThisComponent))
+	If MotorFallido(v) Or Left(CStr(v), 5) = "Error" Then
+		MsgBox CStr(v), 48, "Leer en voz alta"
+	End If
+End Sub
+
+Sub AbrirPaletaComandos
+	If Not EsWriter() Then Exit Sub
+	MotorPy("abrir_paleta_comandos", Array(ThisComponent))
+End Sub
+
+Sub AbrirEstudioVisual
+	If Not EsWriter() Then Exit Sub
+	Dim v As Variant
+	v = MotorPy("abrir_estudio_visual", Array(ThisComponent, DATOS))
+	If MotorFallido(v) Or Left(CStr(v), 5) = "Error" Then
+		MsgBox CStr(v), 48, "Estudio visual"
+	End If
+End Sub
+
+Sub AbrirAuditorProsa
+	If Not EsWriter() Then Exit Sub
+	Dim v As Variant
+	v = MotorPy("abrir_auditor_prosa", Array(ThisComponent, DATOS))
+	If MotorFallido(v) Or Left(CStr(v), 5) = "Error" Then
+		MsgBox CStr(v), 48, "Auditor de prosa"
+	End If
+End Sub
+
+Sub PulirDialogosConfigurable
+	If Not EsWriter() Then Exit Sub
+	Dim v As Variant
+	v = MotorPy("pulir_dialogos_doc", Array(ThisComponent, ""))
+	If MotorFallido(v) Or Left(CStr(v), 5) = "Error" Then
+		MsgBox CStr(v), 48, "Pulir diálogos"
+	Else
+		MsgBox CStr(v), 64, "Pulir diálogos"
+	End If
+End Sub
+
+Sub GuardarSnapshotDoc
+	If Not EsWriter() Then Exit Sub
+	Dim sNota As String, v As Variant
+	sNota = InputBox("Nota opcional para este snapshot (deja vacío para omitir):", "Guardar snapshot", "")
+	v = MotorPy("guardar_snapshot_doc", Array(ThisComponent, DATOS, sNota, True))
+	If MotorFallido(v) Or Left(CStr(v), 5) = "Error" Then
+		MsgBox CStr(v), 48, "Snapshot"
+	Else
+		MsgBox CStr(v), 64, "Snapshot"
+	End If
+End Sub
+
+Sub ExportarLimpioEditorial
+	If Not EsWriter() Then Exit Sub
+	Dim sFmt As String, v As Variant
+	sFmt = Trim(LCase(InputBox("Formato limpio: ao3_portapapeles, ao3_html, markdown, docx o pdf", "Exportar limpio", "ao3_html")))
+	If sFmt = "" Then Exit Sub
+	v = MotorPy("exportar_editorial_doc", Array(ThisComponent, sFmt, ""))
+	If MotorFallido(v) Or Left(CStr(v), 5) = "Error" Then
+		MsgBox CStr(v), 48, "Exportar limpio"
+	Else
+		MsgBox CStr(v), 64, "Exportar limpio"
+	End If
 End Sub
 
 Function AlternarColumnaEn(oDoc As Object) As String
@@ -1631,7 +1715,8 @@ End Sub
 Function TextoAyudaEscritura() As String
 	Dim n As String
 	n = Chr(10)
-	TextoAyudaEscritura = "ATAJOS DE ESCRITURA (también en el menú Escritura)" & n & _
+	TextoAyudaEscritura = "ATAJOS DE ESCRITURA (también en el menú Escritura y Aquarius ▾)" & n & _
+		"Ctrl+Alt+A        —  Paleta de comandos Aquarius (buscador fuzzy)" & n & _
 		"Ctrl+Alt+Shift+F  —  Modo concentración (y lienzo continuo)" & n & _
 		"Ctrl+Alt+Shift+S  —  Sprint con avance en vivo y meta diaria" & n & _
 		"Ctrl+Alt+Shift+D  —  Normalizar diálogos y tipografía RAE (1 Ctrl+Z)" & n & _
@@ -1668,6 +1753,6 @@ Function TextoAyuda() As String
 End Function
 
 Sub AyudaEscritura
-	MsgBox TextoAyudaEscritura(), 64, "Ayuda de Escritura (Dark Castle v3.2)"
+	MsgBox TextoAyudaEscritura(), 64, "Ayuda de Escritura (Aquarius Powerhouse)"
 	MsgBox TextoAyudaNativos(), 64, "Atajos nativos de LibreOffice en español"
 End Sub

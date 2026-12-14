@@ -1,27 +1,31 @@
 # -*- coding: utf-8 -*-
-"""Guardián anti-actualizaciones de la UI AQUARIUS (verificar-ui / reparar-ui).
+"""Guardián y Gestor de Espacios de Trabajo AQUARIUS v2 (verificar-ui / reparar-ui).
 
-Fuente única de verdad: ui_manifest.json (a este lado del archivo, en mejoras/), cuyos valores
-de esquema se generan desde mejoras\aquarius_theme.json (F3.1). Este módulo consume SOLO el
-manifiesto: ninguna paleta se repite en este código.
-Solo biblioteca estándar: corre con el Python del sistema, con LibreOffice CERRADO.
+Evolución no destructiva:
+- Respeta el espacio de trabajo activo guardado en <user_dir>/config/aquarius_workspace.json:
+    * word          (Default): Ribbon nativo (Tabbed), regla toggleable, cero poda de barras.
+    * word_compacto          : Ribbon compacto (TabbedCompact) para maximizar área vertical.
+    * clasico                : LibreOffice Writer estándar completo (Default).
+    * aquarius               : Modo minimalista opcional de 1 fila (barra podada de 8 controles).
+- Fuente de paletas: mejoras/aquarius_theme.json (v2) vía estudio_temas.py; nunca elimina
+  esquemas existentes en ColorSchemes al aplicar un tema.
+- Solo biblioteca estándar: corre con el Python del sistema, con LibreOffice CERRADO.
 
-  verificar-ui [--perfil clon|real|<ruta user>]   solo lectura; exit 0 limpio, 2 con deriva
-  reparar-ui   [--perfil ...] [--forzar-cierre-limpio]
-      Reaplica standardbar.xml (8 controles), el bloque Escritura de menubar.xml y las
-      entradas XCU del manifiesto (obsidiana, Sifr Dark, textobjectbar oculta y no
-      contextual, Sidebar oculta, reglas apagadas). Idempotente. Respaldo rotativo en
-      respaldos/ui/ y escritura atómica del XCU. Si soffice.bin usa EL PERFIL destino,
-      aborta (exit 3) sin tocar nada: Writer sobrescribiría el perfil al cerrarse.
+  verificar-ui [--perfil clon|real|<ruta user>]
+  reparar-ui   [--perfil ...] [--espacio ...] [--tema ...] [--reglas true|false] [--forzar-cierre-limpio]
+  cambiar-espacio --espacio word|word_compacto|clasico|aquarius [--tema ...] [--reglas ...] [--perfil ...]
+  esperar-y-relanzar --pid <pid> --perfil <user_dir> [--reabrir <ruta>...]
 """
 import argparse
+import copy
 import datetime
 import json
-import re
 import os
+import re
 import shutil
 import subprocess
 import sys
+import time
 import urllib.parse
 import xml.etree.ElementTree as ET
 
@@ -45,12 +49,39 @@ ET.register_namespace("xlink", NS_XLINK)
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 
+ESPACIOS_VALIDOS = ("word", "word_compacto", "clasico", "aquarius")
+DEFAULT_WORKSPACE = "word"
+DEFAULT_THEME = "word_gris_oscuro"
+
+TOOLBAR_MODE_PATH = "/org.openoffice.Office.UI.ToolbarMode"
+TOOLBAR_WRITER_APP_PATH = "/org.openoffice.Office.UI.ToolbarMode/Applications/org.openoffice.Office.UI.ToolbarMode:Application['Writer']"
+
 
 def q(ns, tag):
     return "{%s}%s" % (ns, tag)
 
 
-# ---------------------------------------------------------------- manifiesto/perfil
+def _cargar_estudio_temas():
+    import importlib.util
+    for ruta in (os.path.join(AQUI, "estudio_temas.py"),
+                 os.path.join(os.path.dirname(AQUI), "mejoras", "estudio_temas.py")):
+        if os.path.exists(ruta):
+            spec = importlib.util.spec_from_file_location("estudio_temas_ug", ruta)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
+
+def _ruta_theme_json():
+    for ruta in (os.path.join(AQUI, "aquarius_theme.json"),
+                 os.path.join(os.path.dirname(AQUI), "mejoras", "aquarius_theme.json")):
+        if os.path.exists(ruta):
+            return ruta
+    return None
+
+
+# ---------------------------------------------------------------- manifiesto/perfil/estado
 
 def cargar_manifest():
     for ruta in (os.path.join(AQUI, "ui_manifest.json"),
@@ -75,6 +106,169 @@ def resolver_perfil(arg):
 def _es_real(user_dir):
     return os.path.normcase(user_dir) == os.path.normcase(
         os.path.join(os.environ.get("APPDATA", ""), "LibreOffice", "4", "user"))
+
+
+def ruta_estado_workspace(user_dir):
+    return os.path.join(user_dir, "config", "aquarius_workspace.json")
+
+
+def estado_workspace_defecto():
+    return {
+        "version": 2,
+        "workspace": DEFAULT_WORKSPACE,
+        "theme": DEFAULT_THEME,
+        "show_rulers": False,
+        "show_statusbar": True,
+        "show_hud": True,
+        "session_goal_words": 500,
+        "dialogue_style": "raya",
+        "page_preset": "word_a4",
+    }
+
+
+def cargar_estado_workspace(user_dir):
+    estado = estado_workspace_defecto()
+    ruta = ruta_estado_workspace(user_dir)
+    if os.path.exists(ruta):
+        try:
+            with open(ruta, encoding="utf-8") as f:
+                leido = json.load(f)
+            if isinstance(leido, dict):
+                for k, v in leido.items():
+                    if v is not None:
+                        estado[k] = v
+                estado["_implicito"] = False
+                if estado.get("workspace") not in ESPACIOS_VALIDOS:
+                    estado["workspace"] = DEFAULT_WORKSPACE
+                return estado
+        except Exception:
+            pass
+    estado["_implicito"] = True
+    return estado
+
+
+def escribir_estado_workspace(user_dir, estado):
+    ruta = ruta_estado_workspace(user_dir)
+    os.makedirs(os.path.dirname(ruta), exist_ok=True)
+    limpio = estado_workspace_defecto()
+    for k, v in (estado or {}).items():
+        if not k.startswith("_") and v is not None:
+            limpio[k] = v
+    if limpio.get("workspace") not in ESPACIOS_VALIDOS:
+        limpio["workspace"] = DEFAULT_WORKSPACE
+    tmp = ruta + ".tmp"
+    with open(tmp, "w", encoding="utf-8", newline="\n") as f:
+        json.dump(limpio, f, ensure_ascii=False, indent=2)
+        f.write("\n")
+    os.replace(tmp, ruta)
+    return ruta
+
+
+def construir_manifiesto_efectivo(man_base, estado, ruta_temas=None):
+    """Construye el manifiesto efectivo (sin mutar man_base) según workspace + theme + preferencias."""
+    man = copy.deepcopy(man_base)
+    ws = (estado or {}).get("workspace") or DEFAULT_WORKSPACE
+    if ws not in ESPACIOS_VALIDOS:
+        ws = DEFAULT_WORKSPACE
+    tema_id = (estado or {}).get("theme") or DEFAULT_THEME
+    show_rulers = bool((estado or {}).get("show_rulers", False))
+    show_statusbar = bool((estado or {}).get("show_statusbar", True))
+
+    et_mod = _cargar_estudio_temas()
+    ruta_json = ruta_temas or _ruta_theme_json()
+    tema_obj = None
+    if et_mod and ruta_json and os.path.exists(ruta_json):
+        try:
+            tema_obj = et_mod.resolver_tema(tema_id, ruta_json)
+        except Exception:
+            tema_obj = None
+
+    if tema_obj and tema_obj.get("palette"):
+        sch_name = tema_obj.get("scheme_name") or "AQUARIUS"
+        sym = tema_obj.get("symbol_style") or "colibre_dark_svg"
+        app_app = str(tema_obj.get("application_appearance", 2))
+        lo_theme = str(tema_obj.get("libreoffice_theme", 1))
+        use_white = "true" if tema_obj.get("use_only_white_doc", False) else "false"
+        visibles = tema_obj.get("visibles") or {"Links": True, "LinksVisited": True, "Shadow": True}
+        hijos = []
+        for k, hx in tema_obj["palette"].items():
+            try:
+                dec = str(int(str(hx).strip().lstrip("#"), 16))
+            except Exception:
+                continue
+            hijos.append({"node": k, "prop": "Color", "value": dec})
+        for k, vbool in visibles.items():
+            hijos.append({"node": k, "prop": "IsVisible", "value": "true" if vbool else "false"})
+        man["xcu_scheme"] = {
+            "path": "/org.openoffice.Office.UI/ColorScheme/ColorSchemes",
+            "node": sch_name,
+            "hijos": hijos,
+        }
+    else:
+        sch_name = (man.get("xcu_scheme") or {}).get("node", "AQUARIUS")
+        sym = "sifr_dark_svg"
+        app_app = "2"
+        lo_theme = "1"
+        use_white = "false"
+
+    rulers_val = "true" if show_rulers else "false"
+    status_val = "true" if show_statusbar else "false"
+
+    # Hojas XCU comunes + ToolbarMode
+    xcu_leaf = [
+        {"path": "/org.openoffice.Office.UI/ColorScheme", "name": "CurrentColorScheme", "value": sch_name},
+        {"path": "/org.openoffice.Office.Common/Misc", "name": "SymbolStyle", "value": sym},
+        {"path": "/org.openoffice.Office.Common/Appearance", "name": "LibreOfficeTheme", "value": lo_theme},
+        {"path": "/org.openoffice.Office.Common/Appearance", "name": "ApplicationAppearance", "value": app_app},
+        {"path": "/org.openoffice.Office.Common/Appearance", "name": "UseOnlyWhiteDocBackground", "value": use_white},
+        {"path": "/org.openoffice.Office.Writer/Layout/Window", "name": "ShowRulers", "value": rulers_val},
+        {"path": "/org.openoffice.Office.Writer/Layout/Window", "name": "HorizontalRuler", "value": rulers_val},
+        {"path": "/org.openoffice.Office.Writer/Layout/Window", "name": "VerticalRuler", "value": rulers_val},
+    ]
+
+    if ws == "word":
+        xcu_leaf.extend([
+            {"path": TOOLBAR_MODE_PATH, "name": "ActiveWriter", "value": "notebookbar.ui"},
+            {"path": TOOLBAR_WRITER_APP_PATH, "name": "Active", "value": "notebookbar.ui"},
+        ])
+        man["standardbar_modo"] = "nativo"
+        man["xcu_states"] = [
+            {"resource": "private:resource/statusbar/statusbar", "props": {"Visible": status_val}},
+        ]
+        man["xcu_data_token"] = {}
+    elif ws == "word_compacto":
+        xcu_leaf.extend([
+            {"path": TOOLBAR_MODE_PATH, "name": "ActiveWriter", "value": "notebookbar_compact.ui"},
+            {"path": TOOLBAR_WRITER_APP_PATH, "name": "Active", "value": "notebookbar_compact.ui"},
+        ])
+        man["standardbar_modo"] = "nativo"
+        man["xcu_states"] = [
+            {"resource": "private:resource/statusbar/statusbar", "props": {"Visible": status_val}},
+        ]
+        man["xcu_data_token"] = {}
+    elif ws == "clasico":
+        xcu_leaf.extend([
+            {"path": TOOLBAR_WRITER_APP_PATH, "name": "Active", "value": "Default"},
+        ])
+        man["standardbar_modo"] = "nativo"
+        man["xcu_states"] = [
+            {"resource": "private:resource/toolbar/standardbar", "props": {"Visible": "true", "Docked": "true"}},
+            {"resource": "private:resource/toolbar/textobjectbar", "props": {"Visible": "true", "ContextSensitive": "true"}},
+            {"resource": "private:resource/statusbar/statusbar", "props": {"Visible": status_val}},
+        ]
+        man["xcu_data_token"] = {}
+    else:  # aquarius (minimalista opcional)
+        xcu_leaf.extend([
+            {"path": TOOLBAR_WRITER_APP_PATH, "name": "Active", "value": "Default"},
+            {"path": "/org.openoffice.Office.Views/Windows/org.openoffice.Office.Views:WindowType['swriter/10336']", "name": "Visible", "value": "false"},
+        ])
+        man["standardbar_modo"] = "podado"
+        man["xcu_states"] = list(man_base.get("xcu_states") or [])
+
+    man["xcu_leaf"] = xcu_leaf
+    man["_workspace"] = ws
+    man["_theme"] = tema_id
+    return man
 
 
 def _lineas_de_comando_soffice():
@@ -105,13 +299,8 @@ def soffice_usa_perfil(user_dir):
     """True si hay un soffice.bin vivo usando EL PERFIL destino (explícito o el real por defecto)."""
     salida = _lineas_de_comando_soffice()
     if salida is None:
-        # No se pudo consultar (sin wmic ni PowerShell): ante la duda, se asume abierto.
         return True, ["no se pudo comprobar si LibreOffice está abierto (wmic y PowerShell fallaron)"]
-    # Raiz del perfil (padre de 'user'), con / y en minusculas. Se parte a mano en vez de con
-    # os.path.dirname para que la ruta de Windows se lea igual en cualquier sistema (pruebas).
     padre = user_dir.replace("\\", "/").rstrip("/").rsplit("/", 1)[0].lower() if user_dir else ""
-    # Limite de palabra como probar_restaurar.soffice_en: 'perfil' no casa con 'perfil-restaurar'
-    # (antes era un 'in' y daba falso "en uso" con el perfil de restaurar abierto).
     patron = re.compile(re.escape(padre) + r"(?![-\w.])") if padre else None
     es_real = _es_real(user_dir)
     comandos = []
@@ -121,11 +310,8 @@ def soffice_usa_perfil(user_dir):
         cmd = linea.split("=", 1)[1].strip()
         comandos.append(cmd)
         if not cmd:
-            # soffice de otro usuario o elevado: su línea de comando no se puede leer. Ante la duda, en uso.
             return True, comandos + ["(un soffice.bin sin línea de comando legible)"]
         c = cmd.replace("\\", "/").lower()
-        # La URL de UserInstallation llega codificada (%20 por espacio, %C3%AD por í): sin
-        # decodificarla, un perfil con espacios o acentos se daba por libre estando abierto.
         c_dec = urllib.parse.unquote(c).lower()
         if (patron and (patron.search(c) or patron.search(c_dec))) or (es_real and "userinstallation" not in c):
             return True, comandos
@@ -142,8 +328,6 @@ def dir_respaldos(user_dir):
 # ---------------------------------------------------------------- XCU (ET)
 
 def _loc(el):
-    """Nombre local del tag. OJO: LibreOffice escribe el XCU con elementos SIN namespace
-    (<item oor:path=...>) y solo los atributos con prefijo oor: — no fiarse del namespace."""
     return el.tag.rsplit("}", 1)[-1] if isinstance(el.tag, str) else ""
 
 
@@ -152,7 +336,6 @@ def _items(root):
 
 
 def _props_de(el):
-    """[(name, value_text)] de los <prop> hijos directos de el."""
     out = []
     for h in el:
         if _loc(h) == "prop":
@@ -166,9 +349,7 @@ def _props_de(el):
 
 
 def _valor_efectivo(root, man):
-    """Devuelve [(clave, actual_o_None, esperado)] para cada entrada XCU del manifiesto.
-    Efectivo = ultimo valor en orden de documento en cualquiera de las formas que
-    LibreOffice escribe (item hoja, nodo States con replace, hojas WindowStateType)."""
+    """Devuelve [(clave, actual_o_None, esperado)] para cada entrada XCU del manifiesto."""
     filas = []
     por_path = {}
     for idx, it in enumerate(_items(root)):
@@ -184,7 +365,6 @@ def _valor_efectivo(root, man):
 
     sch = man.get("xcu_scheme") or {}
     sch_items = por_path.get(sch.get("path"), ())
-    # Pre-indexar hijos del nodo de esquema en orden de documento
     sch_props = {}
     for _idx, it in sch_items:
         for nodo in it:
@@ -194,6 +374,16 @@ def _valor_efectivo(root, man):
                         h_name = hijo.get(q(NS_OOR, "name"))
                         for nm, val in _props_de(hijo):
                             sch_props[(h_name, nm)] = val
+    # También soportar forma plana si LibreOffice reserializó ColorScheme['<node>']/<prop>
+    sch_pref = "%s/org.openoffice.Office.UI:ColorScheme['%s']/" % (sch.get("path", ""), sch.get("node", ""))
+    if sch.get("node"):
+        for p, lst in por_path.items():
+            if p and p.startswith(sch_pref):
+                h_name = p[len(sch_pref):]
+                for _idx, it in lst:
+                    for nm, val in _props_de(it):
+                        sch_props[(h_name, nm)] = val
+
     for h in sch.get("hijos", []):
         actual = sch_props.get((h["node"], h["prop"]))
         filas.append(("ColorScheme[%s] %s.%s" % (sch.get("node"), h["node"], h["prop"]), actual, h["value"]))
@@ -241,7 +431,6 @@ def _valor_efectivo(root, man):
 
 
 def _nuevo_item(path):
-    # Elementos SIN namespace, como los escribe LibreOffice en el XCU; atributos oor: si.
     it = ET.Element("item")
     it.set(q(NS_OOR, "path"), path)
     return it
@@ -259,7 +448,6 @@ def _fijar_prop(el, nombre, valor):
                 v = ET.SubElement(h, "value")
             v.text = valor
             h.set(q(NS_OOR, "op"), "fuse")
-            # quitar representaciones nil/heredadas que contradigan el valor
             for a in list(v.attrib):
                 if a == q(NS_XSI, "nil"):
                     del v.attrib[a]
@@ -272,16 +460,15 @@ def _fijar_prop(el, nombre, valor):
 
 
 def _aplicar_xcu(root, man):
-    import re as _re
     items = _items(root)
-    # 0) Token del blob Data del lateral (V2,V = visible -> V2,H = oculto; solo ese token).
+    # 0) Token del blob Data del lateral (solo si xcu_data_token está activo en el espacio).
     tok = man.get("xcu_data_token") or {}
     if tok.get("path"):
         for it in _items(root):
             if it.get(q(NS_OOR, "path")) == tok["path"]:
                 for nm, val in _props_de(it):
                     if nm == tok["name"] and val:
-                        nuevo = _re.sub(r"^V2,V,", "V2,H,", val, count=1)
+                        nuevo = re.sub(r"^V2,V,", "V2,H,", val, count=1)
                         if nuevo != val:
                             _fijar_prop(it, nm, nuevo)
                 break
@@ -300,10 +487,12 @@ def _aplicar_xcu(root, man):
             it = _nuevo_item(e["path"])
             _fijar_prop(it, e["name"], e["value"])
             root.append(it)
-    # 2) Esquema de color: nodos hijo del nodo del esquema.
+            items.append(it)
+    # 2) Esquema de color: upsert SOLO del esquema destino (preserva otros esquemas).
     sch = man.get("xcu_scheme") or {}
     if sch.get("hijos"):
         nodo_item = None
+        nodo_esq = None
         for it in _items(root):
             if it.get(q(NS_OOR, "path")) == sch["path"]:
                 for nodo in it:
@@ -319,6 +508,12 @@ def _aplicar_xcu(root, man):
             nodo_esq.set(q(NS_OOR, "name"), sch["node"])
             nodo_esq.set(q(NS_OOR, "op"), "replace")
             root.append(nodo_item)
+        # Limpiar items planos sueltos de ESE esquema si los hubiera para evitar conflicto con el nodo replace
+        sch_pref = "%s/org.openoffice.Office.UI:ColorScheme['%s']/" % (sch["path"], sch["node"])
+        for it in list(_items(root)):
+            p = it.get(q(NS_OOR, "path")) or ""
+            if p.startswith(sch_pref):
+                root.remove(it)
         for h in sch["hijos"]:
             hijo = None
             for nodo in nodo_esq:
@@ -359,7 +554,7 @@ def _aplicar_xcu(root, man):
             for prop, valor in s["props"].items():
                 _fijar_prop(nodo, prop, valor)
             root.append(it)
-            sufijo = "WindowStateType['%s']" % res  # la hoja tambien manda si existe: limpiarla
+            sufijo = "WindowStateType['%s']" % res
             for otra in list(_items(root)):
                 if otra is it:
                     continue
@@ -370,10 +565,6 @@ def _aplicar_xcu(root, man):
 
 
 def _serializar_atomico(ruta, tree, expandir_value=False):
-    """Escribe el arbol con la forma exacta que espera el backend de LibreOffice:
-    declaracion canonica, xmlns:xs en la raiz (ET lo descarta por no usado) y, para el
-    XCU, <value></value> expandido en vez de <value/>. Probado en la build 26.8.3.1:
-    sin esto, el backend descarta en silencio el esquema y los WindowState al abrir."""
     cuerpo = ET.tostring(tree.getroot(), encoding="unicode")
     if cuerpo.startswith("<?xml"):
         cuerpo = cuerpo.split("?>", 1)[1].lstrip("\n")
@@ -385,7 +576,7 @@ def _serializar_atomico(ruta, tree, expandir_value=False):
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         f.write('<?xml version="1.0" encoding="UTF-8"?>\n')
         f.write(cuerpo)
-    ET.parse(tmp)  # validar antes de reemplazar
+    ET.parse(tmp)
     os.replace(tmp, ruta)
 
 
@@ -401,7 +592,7 @@ def _href_macro(nombre):
 
 def standardbar_esperada(man):
     seq = [_href_macro(b["macro"]) for b in man["standardbar_bloque1"]]
-    seq.append(None)  # separador unico
+    seq.append(None)
     seq.extend(man["standardbar_bloque2"])
     return seq
 
@@ -420,7 +611,30 @@ def generar_standardbar_xml(man):
     return "\n".join(lineas) + "\n"
 
 
+def es_standardbar_podada(ruta, man):
+    if not os.path.exists(ruta):
+        return False
+    try:
+        raiz = ET.parse(ruta).getroot()
+    except Exception:
+        return False
+    seq = []
+    for h in raiz:
+        if h.tag == q(NS_TOOLBAR, "toolbarseparator"):
+            seq.append(None)
+        elif h.tag == q(NS_TOOLBAR, "toolbaritem"):
+            seq.append(h.get(q(NS_XLINK, "href")))
+    return seq == standardbar_esperada(man)
+
+
 def _estado_standardbar(ruta, man):
+    modo = man.get("standardbar_modo", "podado")
+    if modo == "nativo":
+        if es_standardbar_podada(ruta, man):
+            return ("DRIFT", "standardbar podada de Aquarius presente en espacio no destructivo (debe retirarse)")
+        if not os.path.exists(ruta):
+            return ("OK", "barra estandar nativa intacta (sin poda destructiva)")
+        return ("OK", "standardbar.xml personalizado del usuario preservado")
     if not os.path.exists(ruta):
         return ("AUSENTE", "no existe standardbar.xml en el perfil (barra de fabrica)")
     try:
@@ -442,15 +656,11 @@ def _estado_standardbar(ruta, man):
 def _popup_escritura(raiz_menubar, man):
     for menu in raiz_menubar.iter(q(NS_MENU, "menu")):
         if menu.get(q(NS_MENU, "id")) == man["menubar_id"]:
-            pop = menu.find(q(NS_MENU, "menupopup"))
-            return pop
+            return menu.find(q(NS_MENU, "menupopup"))
     return None
 
 
 def aplanar_menubar_arbol(man):
-    """F3.3: aplana menubar_arbol a [(macro, label, ruta, condicional)]; ruta=() es el nivel 1
-    de Escritura y ruta=(submenu_id,) el interior de ese submenu. Los condicionales G7
-    (si_g7) quedan fuera de lo exigido (menubar_requeridos_derivados)."""
     hojas = []
 
     def rec(nodos, ruta):
@@ -467,7 +677,6 @@ def aplanar_menubar_arbol(man):
 
 
 def menubar_requeridos_derivados(man):
-    """{macro: label} de las 27 incondicionales, derivadas aplanando menubar_arbol."""
     return {m: lb for (m, lb, _r, g) in aplanar_menubar_arbol(man) if not g}
 
 
@@ -477,8 +686,6 @@ def _mnemotecnico(label):
 
 
 def _recorrer_popup(pop, ruta=()):
-    """Recorrido recursivo de un popup: (hojas, cabeceras) como (ruta, id, label).
-    En las cabeceras, ruta es el popup padre; en las hojas, el popup que las contiene."""
     hojas, cabeceras = [], []
 
     def rec(p, r):
@@ -497,11 +704,6 @@ def _recorrer_popup(pop, ruta=()):
 
 
 def _estado_menubar(ruta, man):
-    """F3.3 (estricto, recursivo): presencia, unicidad en todo el subarbol Escritura, ruta
-    correcta (6 diarias en nivel 1, resto en su submenu), etiqueta del manifiesto, ~
-    unico por nivel y cabeceras de submenu (id+label, exactamente una en nivel 1).
-    Condicionales G7: ausentes OK; si estan, una sola vez en Plant~illas con su etiqueta.
-    Orden y separadores NO se exigen."""
     if not os.path.exists(ruta):
         return ("DRIFT", "menubar.xml ausente (lo debe recrear el instalador)")
     try:
@@ -557,8 +759,6 @@ def _estado_menubar(ruta, man):
 
 
 def _buscar_submenu(pop_raiz, sub_id, man):
-    """(menu, menupopup) del submenu sub_id hijo directo de pop_raiz; crea el submenu en la
-    forma nativa (<menu:menu><menu:menupopup>) si falta y devuelve lo creado."""
     for h in pop_raiz:
         if h.tag == q(NS_MENU, "menu") and h.get(q(NS_MENU, "id")) == sub_id:
             subpop = h.find(q(NS_MENU, "menupopup"))
@@ -579,9 +779,6 @@ def _buscar_submenu(pop_raiz, sub_id, man):
 
 
 def _reparar_menubar(ruta, man):
-    """F3.3: inserta SOLO las macros ausentes en todo el subarbol, en su popup destino
-    (creando el submenu si falta); nunca mueve ni duplica las mal ubicadas/duplicadas,
-    que quedan como DRIFT residual para que la reinstalacion las arregle."""
     if not os.path.exists(ruta):
         return "menubar.xml ausente: no se puede parchear (ejecuta el instalador)"
     arbol = ET.parse(ruta)
@@ -601,7 +798,6 @@ def _reparar_menubar(ruta, man):
             _menu_sub, destino = _buscar_submenu(pop, ruta_esp[0], man)
         else:
             destino = pop
-        # insertar antes del ultimo separador del popup destino si existe; si no, al final
         idx = len(list(destino))
         for i, h in enumerate(list(destino)):
             if h.tag == q(NS_MENU, "menuseparator"):
@@ -617,9 +813,21 @@ def _reparar_menubar(ruta, man):
 
 # ---------------------------------------------------------------- verificar / reparar
 
+def _resolver_manifiesto_para_perfil(user_dir, man):
+    if man is not None:
+        # Si existe aquarius_workspace.json en el perfil, el estado del usuario gobierna.
+        if os.path.exists(ruta_estado_workspace(user_dir)):
+            return construir_manifiesto_efectivo(man, cargar_estado_workspace(user_dir))
+        # Si man ya trae standardbar_modo o viene de pruebas sintéticas sin workspace JSON, respetarlo.
+        return man
+    base = cargar_manifest()
+    estado = cargar_estado_workspace(user_dir)
+    return construir_manifiesto_efectivo(base, estado)
+
+
 def verificar(user_dir, man=None):
     """Solo lectura. Devuelve (filas, nº de derivas)."""
-    man = man or cargar_manifest()
+    man = _resolver_manifiesto_para_perfil(user_dir, man)
     filas = []
     derivas = 0
     xcu = os.path.join(user_dir, "registrymodifications.xcu")
@@ -655,7 +863,6 @@ def _respaldar(user_dir, man, xcu, stdbar, menubar):
     for ruta in (xcu, stdbar, menubar):
         if os.path.exists(ruta):
             shutil.copy2(ruta, os.path.join(dest, os.path.basename(ruta)))
-    # rotacion: conservar los 20 mas recientes
     try:
         dirs = sorted(d for d in os.listdir(base) if os.path.isdir(os.path.join(base, d)))
         for vieja in dirs[:-20]:
@@ -666,15 +873,8 @@ def _respaldar(user_dir, man, xcu, stdbar, menubar):
 
 
 def reparar(user_dir, man=None, forzar=False):
-    """Reaplica la UI del manifiesto. Devuelve (filas, codigo): 0 limpio, 2 deriva residual, 3 abortado por guarda.
-
-    No-op interno (F2.1): si verificar-ui muestra 0 derivas, no reescribe el
-    XCU, no crea respaldo en respaldos/ui y no retira el .pack; devuelve 0.
-    La guarda de proceso (A38) va ANTES del no-op a proposito: con soffice
-    abierto, reparar-ui aborta con exit 3 aunque la UI este limpia, asi el
-    contrato A38 nunca cambia. Un no-op no escribe nada de todos modos.
-    """
-    man = man or cargar_manifest()
+    """Reaplica la UI del manifiesto efectivo. Devuelve (filas, codigo): 0 limpio, 2 deriva residual, 3 abortado."""
+    man = _resolver_manifiesto_para_perfil(user_dir, man)
     en_uso, comandos = soffice_usa_perfil(user_dir)
     if en_uso and not forzar:
         return (["ABORTADO: LibreOffice esta abierto con este perfil. Cierra LibreOffice Writer "
@@ -694,24 +894,41 @@ def reparar(user_dir, man=None, forzar=False):
         root = ET.parse(xcu).getroot()
         _aplicar_xcu(root, man)
         _escribir_xcu_atomico(xcu, root)
-        filas.append("XCU reaplicado (atomico, namespaces preservados, duplicados contradictorios fuera)")
+        filas.append("XCU reaplicado (atomico, namespaces y esquemas existentes preservados)")
     else:
         filas.append("XCU ausente: no se creo uno nuevo (abre LibreOffice una vez y reintenta)")
-    os.makedirs(os.path.dirname(stdbar), exist_ok=True)
-    tmp_bar = stdbar + ".ui-guard-tmp"
-    with open(tmp_bar, "w", encoding="utf-8", newline="\n") as f:
-        f.write(generar_standardbar_xml(man))
-        f.flush()
-        os.fsync(f.fileno())
-    ET.parse(tmp_bar)  # validar antes de reemplazar
-    os.replace(tmp_bar, stdbar)
+
     pack = os.path.join(user_dir, "pack", man["standardbar_rel"].replace("/", os.sep))
-    try:
-        if os.path.exists(pack):
-            os.remove(pack)
-    except Exception:
-        pass
-    filas.append("standardbar.xml reescrito (8 controles) y cache .pack retirada")
+    if man.get("standardbar_modo", "podado") == "nativo":
+        if es_standardbar_podada(stdbar, man):
+            try:
+                os.remove(stdbar)
+            except Exception:
+                pass
+            try:
+                if os.path.exists(pack):
+                    os.remove(pack)
+            except Exception:
+                pass
+            filas.append("standardbar podada de Aquarius retirada (modo nativo no destructivo)")
+        else:
+            filas.append("standardbar nativo/usuario intacto")
+    else:
+        os.makedirs(os.path.dirname(stdbar), exist_ok=True)
+        tmp_bar = stdbar + ".ui-guard-tmp"
+        with open(tmp_bar, "w", encoding="utf-8", newline="\n") as f:
+            f.write(generar_standardbar_xml(man))
+            f.flush()
+            os.fsync(f.fileno())
+        ET.parse(tmp_bar)
+        os.replace(tmp_bar, stdbar)
+        try:
+            if os.path.exists(pack):
+                os.remove(pack)
+        except Exception:
+            pass
+        filas.append("standardbar.xml reescrito (8 controles) y cache .pack retirada")
+
     filas.append(_reparar_menubar(menubar, man))
     finales, derivas = verificar(user_dir, man)
     filas.append("--- verificacion final ---")
@@ -719,27 +936,123 @@ def reparar(user_dir, man=None, forzar=False):
     return filas, (0 if derivas == 0 else 2)
 
 
+def cambiar_espacio(user_dir, espacio=None, tema=None, reglas=None, statusbar=None, forzar=False):
+    estado = cargar_estado_workspace(user_dir)
+    if espacio is not None:
+        if espacio not in ESPACIOS_VALIDOS:
+            raise ValueError("Espacio no valido: %r" % espacio)
+        estado["workspace"] = espacio
+    if tema is not None:
+        estado["theme"] = tema
+    if reglas is not None:
+        estado["show_rulers"] = bool(reglas)
+    if statusbar is not None:
+        estado["show_statusbar"] = bool(statusbar)
+    escribir_estado_workspace(user_dir, estado)
+    return reparar(user_dir, man=None, forzar=forzar)
+
+
+# ---------------------------------------------------------------- recarga segura
+
+def _pid_vivo(pid):
+    if not pid:
+        return False
+    if os.name == "nt":
+        try:
+            import ctypes
+            from ctypes import wintypes
+            k32 = ctypes.windll.kernel32
+            h = k32.OpenProcess(0x1000, False, int(pid))
+            if not h:
+                return False
+            cod = wintypes.DWORD(0)
+            ok = k32.GetExitCodeProcess(h, ctypes.byref(cod))
+            k32.CloseHandle(h)
+            return bool(ok) and cod.value == 259
+        except Exception:
+            return False
+    return False
+
+
+def esperar_y_relanzar(pid_espera, user_dir, reabrir=()):
+    """Espera a que termine soffice.bin (máx 30s), aplica workspace en XCU y relanza Writer."""
+    t0 = time.time()
+    while time.time() - t0 < 30.0:
+        if not _pid_vivo(pid_espera):
+            en_uso, _ = soffice_usa_perfil(user_dir)
+            if not en_uso:
+                break
+        time.sleep(0.25)
+    time.sleep(0.3)
+    filas, codigo = reparar(user_dir, man=None, forzar=False)
+    soffice = r"D:\LibreOffice\program\soffice.bin"
+    if not os.path.exists(soffice):
+        soffice = r"D:\LibreOffice\program\soffice.exe"
+    cmd = [soffice]
+    if not _es_real(user_dir):
+        raiz = os.path.dirname(user_dir) if os.path.basename(user_dir).lower() == "user" else user_dir
+        url = "file:///" + raiz.replace("\\", "/")
+        cmd.append("-env:UserInstallation=" + url)
+    cmd.append("--writer")
+    for r in (reabrir or []):
+        if r:
+            cmd.append(r)
+    subprocess.Popen(cmd, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+    return filas, codigo
+
+
 def main(argv=None):
-    ap = argparse.ArgumentParser(prog="ui_guard", description="Guardian de UI AQUARIUS")
+    ap = argparse.ArgumentParser(prog="ui_guard", description="Guardian y Gestor de Espacios AQUARIUS v2")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for nombre in ("verificar-ui", "reparar-ui"):
+    for nombre in ("verificar-ui", "reparar-ui", "cambiar-espacio"):
         p = sub.add_parser(nombre)
         p.add_argument("--perfil", default="real",
                        help="clon, real o ruta a la carpeta user del perfil (defecto: real)")
-    sub.choices["reparar-ui"].add_argument(
-        "--forzar-cierre-limpio", action="store_true",
-        help="omite la guarda de proceso (SOLO tests/sandbox, nunca con documentos del usuario sin guardar)")
+    for nombre in ("reparar-ui", "cambiar-espacio"):
+        sub.choices[nombre].add_argument(
+            "--forzar-cierre-limpio", action="store_true",
+            help="omite la guarda de proceso (SOLO tests/sandbox)")
+        sub.choices[nombre].add_argument("--espacio", choices=ESPACIOS_VALIDOS, default=None)
+        sub.choices[nombre].add_argument("--tema", default=None)
+        sub.choices[nombre].add_argument("--reglas", choices=("true", "false"), default=None)
+        sub.choices[nombre].add_argument("--statusbar", choices=("true", "false"), default=None)
+
+    p_rel = sub.add_parser("esperar-y-relanzar")
+    p_rel.add_argument("--pid", type=int, required=True)
+    p_rel.add_argument("--perfil", required=True)
+    p_rel.add_argument("--reabrir", nargs="*", default=[])
+
     a = ap.parse_args(argv)
     user_dir = resolver_perfil(a.perfil)
-    man = cargar_manifest()
+
+    if a.cmd == "esperar-y-relanzar":
+        filas, codigo = esperar_y_relanzar(a.pid, user_dir, a.reabrir)
+        for f in filas:
+            print(f)
+        return codigo
+
     if a.cmd == "verificar-ui":
+        man = cargar_manifest()
         filas, derivas = verificar(user_dir, man)
         print("Perfil: %s" % user_dir)
         for f in filas:
             print(f)
         print("Resultado: %d deriva(s)" % derivas)
         return 0 if derivas == 0 else 2
-    filas, codigo = reparar(user_dir, man, forzar=a.forzar_cierre_limpio)
+
+    if a.cmd == "cambiar-espacio" or any(getattr(a, k, None) is not None for k in ("espacio", "tema", "reglas", "statusbar")):
+        reg = None if a.reglas is None else (a.reglas == "true")
+        sb = None if a.statusbar is None else (a.statusbar == "true")
+        filas, codigo = cambiar_espacio(
+            user_dir,
+            espacio=a.espacio,
+            tema=a.tema,
+            reglas=reg,
+            statusbar=sb,
+            forzar=a.forzar_cierre_limpio,
+        )
+    else:
+        filas, codigo = reparar(user_dir, man=None, forzar=a.forzar_cierre_limpio)
     for f in filas:
         print(f)
     return codigo

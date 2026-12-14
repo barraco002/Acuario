@@ -34,7 +34,7 @@ VENTANAS = "/org.openoffice.Office.UI.WriterWindowState/UIElements/States"
 MOTOR_PY = "motor_escritura.py"
 S, C, A = 1, 2, 4  # Shift, Ctrl (MOD1), Alt (MOD2)
 
-ATAJOS = [  # 8 originales de T4.8 + 3 nuevos de edicion literaria (D, A, E: verificados libres en Writer y global)
+ATAJOS = [  # 8 originales de T4.8 + 3 literarios + contador + Paleta Powerhouse (Ctrl+Alt+A)
     ("ModoConcentracion", "F", S | C | A),
     ("SprintDeEscritura", "S", S | C | A),
     ("ExportarAObsidian", "M", S | C | A),
@@ -47,14 +47,12 @@ ATAJOS = [  # 8 originales de T4.8 + 3 nuevos de edicion literaria (D, A, E: ver
     ("AnalizarProsa", "A", S | C | A),
     ("InsertarSeparadorEscena", "E", S | C | A),
     ("AlternarContador", "C", S | C | A),
+    ("AbrirPaletaComandos", "A", C | A),
 ]
 
 
 def entradas_menu(g7):
-    # F3.3: arbol agrupado (espejo de ui_manifest.json: menubar_arbol). Nivel 1 = 6 diarias
-    # directas + submenus; ("_submenu", id, label, hijos) anida; None = separador (nunca
-    # primero/ultimo/duplicado en un popup). Unico cambio de texto: VerificarRepararUI a
-    # AQUARIUS (las URLs Basic no se renombran).
+    # F3.3 + Powerhouse v2: arbol agrupado (espejo de ui_manifest.json: menubar_arbol).
     plantillas = [("NuevoTrabajoAPA", "~Nuevo trabajo APA 7…")]
     if "a" in g7:
         plantillas.append(("NuevoManuscrito", "Nuevo manus~crito literario…"))
@@ -74,7 +72,10 @@ def entradas_menu(g7):
             ("AbrirPanelEstadisticasCalc", "Abrir panel de estadísticas en Calc"),
         ]),
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraRevision", "Re~visión", [
-            ("LeerEnVoz", "Leer en voz alta (selección o párrafo)"),
+            ("AbrirAuditorProsa", "Abrir ~auditor de prosa…"),
+            ("PulirDialogosConfigurable", "Pulir ~diálogos (— / «» / “”)"),
+            ("GuardarSnapshotDoc", "Guardar ~snapshot y diff…"),
+            ("LeerEnVoz", "Leer en voz alta (Play / Stop)"),
             ("CortarADescartes", "Cortar a descartes (Scrapbook)"),
             ("RestablecerTintaAutomatica", "Restablecer ~tinta automática"),
             ("RevisarTesisUNFV", "Revisar tesis UNFV (~gate del asesor)…"),
@@ -90,6 +91,7 @@ def entradas_menu(g7):
         ]),
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraExportar", "~Exportar", [
             ("AbrirNotaDeObsidian", "~Abrir nota de Obsidian…"),
+            ("ExportarLimpioEditorial", "Exportar ~limpio (AO3 / MD / DOCX)…"),
             ("ExportarPDFParaImprimir", "PDF limpio para imprimir"),
             ("ExportarManuscrito", "PDF manuscrito para enviar"),
             ("ExportarAEPUB", "Exportar a EPU~B (Lunaria / Calibre)…"),
@@ -97,6 +99,8 @@ def entradas_menu(g7):
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraPlantillas", "Plant~illas", plantillas),
         None,
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraAquarius", "A~QUARIUS", [
+            ("AbrirPaletaComandos", "~Paleta de comandos (Ctrl+Alt+A)"),
+            ("AbrirEstudioVisual", "~Estudio visual y página…"),
             ("AlternarTema", "Tema claro u ~oscuro"),
             ("VerificarRepararUI", "~Verificar / Reparar UI AQUARIUS…"),
             ("AyudaEscritura", "A~yuda de Escritura"),
@@ -183,14 +187,22 @@ def ruta_motor_usuario(user_dir):
     return os.path.join(user_dir, "Scripts", "python", MOTOR_PY)
 
 
+_EXTRAS_PYTHON = (
+    "contador_overlay.py",
+    "ui_guard.py",
+    "ui_manifest.json",
+    "aquarius_theme.json",
+    "herramientas_prosa.py",
+    "estudio_temas.py",
+    "auditor_prosa_ui.py",
+)
+
+
 def instalar_motor_py(user_dir):
     destino = ruta_motor_usuario(user_dir)
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     shutil.copyfile(os.path.join(AQUI, MOTOR_PY), destino)
-    origen_ov = os.path.join(AQUI, "contador_overlay.py")
-    if os.path.exists(origen_ov):
-        shutil.copyfile(origen_ov, os.path.join(os.path.dirname(destino), "contador_overlay.py"))
-    for extra in ("ui_guard.py", "ui_manifest.json", "aquarius_theme.json"):  # guardian anti-actualizaciones (verificar-ui/reparar-ui) + fuente unica de identidad AQUARIUS (F3.1)
+    for extra in _EXTRAS_PYTHON:
         origen = os.path.join(AQUI, extra)
         if os.path.exists(origen):
             shutil.copyfile(origen, os.path.join(os.path.dirname(destino), extra))
@@ -203,10 +215,7 @@ def desinstalar_motor_py(user_dir):
     if os.path.exists(destino):
         os.remove(destino)
         quitado = True
-    destino_ov = os.path.join(os.path.dirname(destino), "contador_overlay.py")
-    if os.path.exists(destino_ov):
-        os.remove(destino_ov)
-    for extra in ("ui_guard.py", "ui_manifest.json", "aquarius_theme.json"):
+    for extra in _EXTRAS_PYTHON:
         ruta_extra = os.path.join(os.path.dirname(destino), extra)
         if os.path.exists(ruta_extra):
             os.remove(ruta_extra)
@@ -366,6 +375,9 @@ def main():
     ap.add_argument("--datos", default=os.path.join(PROYECTO, "datos"))
     ap.add_argument("--gate", default=os.path.join(PROYECTO, "datos", "gate.json"))
     ap.add_argument("--barra", action="store_true", help="instala la barra Escritura (G8)")
+    ap.add_argument("--espacio", choices=ui_guard.ESPACIOS_VALIDOS, default=None,
+                    help="espacio de trabajo inicial (defecto: word)")
+    ap.add_argument("--tema", default=None, help="tema inicial (defecto: word_gris_oscuro)")
     ap.add_argument("--forzar", action="store_true", help="reemplaza atajos ocupados por otros comandos")
     ap.add_argument("--desinstalar", action="store_true")
     a = ap.parse_args()
@@ -480,9 +492,18 @@ def main():
         # F3.3: getCount() cuenta solo el nivel 1 (6 diarias + 2 separadores + 6 submenus = 14)
         print("menu Escritura en la posicion %d (%d entradas de nivel 1, agrupado)" % (pos, sub.getCount()))
 
-        # 5) Barra estandar podada (G8): los botones de escritura viven en standardbar.xml del perfil;
-        # la toolbar personalizada Escritura se retira para no duplicar botones.
-        if con_barra:
+        # 5) Espacio de trabajo no destructivo (word por defecto; aquarius solo si se pide)
+        ws_estado = ui_guard.cargar_estado_workspace(user_dir)
+        if a.espacio is not None:
+            ws_estado["workspace"] = a.espacio
+        elif ws_estado.get("_implicito"):
+            ws_estado["workspace"] = "aquarius" if con_barra and a.espacio == "aquarius" else ui_guard.DEFAULT_WORKSPACE
+        if a.tema is not None:
+            ws_estado["theme"] = a.tema
+        ui_guard.escribir_estado_workspace(user_dir, ws_estado)
+        espacio_activo = ws_estado.get("workspace", ui_guard.DEFAULT_WORKSPACE)
+
+        if espacio_activo == "aquarius" and con_barra:
             escribir_standardbar(user_dir)
             if cfg.hasSettings(BARRA_URL):
                 cfg.removeSettings(BARRA_URL)
@@ -493,12 +514,6 @@ def main():
                 print("barra estandar podada escrita; toolbar Escritura personalizada retirada")
             else:
                 print("barra estandar podada escrita en el perfil")
-            # Estados de ventana (confirmados en la build 26.8.3.1, sonda Fase 0):
-            # standardbar visible y acoplada; textobjectbar oculta Y no contextual
-            # (con ContextSensitive=true resucita al entrar el cursor a un parrafo);
-            # lateral oculto. F2.2: cada fallo (hasByName/insert/setPropertyValue/commit) se
-            # reune con nombre y se eleva al final; jamas se informa de instalacion correcta
-            # si falta una propiedad requerida.
             estados_f = lo.config(ctx, VENTANAS, escribir=True)
             deseados = (
                 ("private:resource/toolbar/standardbar", (("Visible", True), ("Docked", True))),
@@ -509,12 +524,15 @@ def main():
             _n_est_f, fallos_est = _aplicar_estados(estados_f, deseados, crear_si_falta=True)
             _store_y_exigir(cfg, fallos_est, "instalar barra podada")
         else:
-            borrar_standardbar(user_dir)
+            if ui_guard.es_standardbar_podada(os.path.join(user_dir, ui_guard.cargar_manifest()["standardbar_rel"].replace("/", os.sep)), ui_guard.cargar_manifest()):
+                borrar_standardbar(user_dir)
             restaurar_estados_ventana(ctx, cfg)
             if cfg.hasSettings(BARRA_URL):
                 cfg.removeSettings(BARRA_URL)
-                print("barra podada y toolbar Escritura quitadas (G8 no)")
+            print("espacio %s configurado de forma no destructiva (sin podar barras nativas)" % espacio_activo)
         cfg.store()
+    # Aplicar XCU del espacio de trabajo y tema elegidos una vez cerrado soffice
+    _filas_ws, _cod_ws = ui_guard.reparar(user_dir)
     return 0
 
 

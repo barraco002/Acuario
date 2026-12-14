@@ -157,15 +157,19 @@ def preparar_sandbox(forzar_sintetico=False):
     tmp = tempfile.mkdtemp(prefix="f21-sandbox-")
     user = os.path.join(tmp, "user")
     rels = ["registrymodifications.xcu", man["standardbar_rel"], man["menubar_rel"]]
+    req = ["registrymodifications.xcu", man["menubar_rel"]]
+    estado_rel = "config/aquarius_workspace.json"
     src = None
     if not forzar_sintetico:
         for cand in (ui_guard.resolver_perfil("clon"), ui_guard.resolver_perfil("real")):
-            if cand and os.path.isdir(cand) and all(os.path.exists(os.path.join(cand, r.replace("/", os.sep))) for r in rels):
+            if cand and os.path.isdir(cand) and all(os.path.exists(os.path.join(cand, r.replace("/", os.sep))) for r in req):
                 src = cand
                 break
     if src is not None:
-        for rel in rels:
+        for rel in rels + [estado_rel]:
             origen = os.path.join(src, rel.replace("/", os.sep))
+            if not os.path.exists(origen):
+                continue
             destino = os.path.join(user, rel.replace("/", os.sep))
             os.makedirs(os.path.dirname(destino), exist_ok=True)
             shutil.copy2(origen, destino)
@@ -176,7 +180,11 @@ def preparar_sandbox(forzar_sintetico=False):
     with open(pack, "wb") as f:
         f.write(b"centinela-pack-f21\n")
     backups = os.path.join(tmp, "backups-ui")
-    rutas = {rel: os.path.join(user, rel.replace("/", os.sep)) for rel in rels}
+    rutas = {
+        rel: os.path.join(user, rel.replace("/", os.sep))
+        for rel in (rels + [estado_rel])
+        if os.path.exists(os.path.join(user, rel.replace("/", os.sep)))
+    }
     return tmp, user, man, pack, backups, rutas
 
 

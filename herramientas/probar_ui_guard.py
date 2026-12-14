@@ -391,7 +391,11 @@ def main():
     if os.path.exists(sandbox_root):
         shutil.rmtree(sandbox_root)
     shutil.copytree(user_clon, sandbox_user)
-    # 1) pisada de actualizacion: standardbar de fabrica + XCU revertido
+    # 1) Probar primero modo opcional 'aquarius' (barra podada + sifr_dark_svg + textobjectbar oculto)
+    ui_guard.escribir_estado_workspace(sandbox_user, {
+        "version": 2, "workspace": "aquarius", "theme": "aquarius_abismo",
+        "show_rulers": False, "show_statusbar": True, "show_hud": True,
+    })
     fabrica = r"D:\LibreOffice\share\config\soffice.cfg\modules\swriter\toolbar\standardbar.xml"
     if os.path.exists(fabrica):
         shutil.copy2(fabrica, os.path.join(sandbox_user, "config", "soffice.cfg", "modules", "swriter", "toolbar", "standardbar.xml"))
@@ -419,16 +423,15 @@ def main():
     codigo2, salida2 = correr_ui("verificar-ui", "--perfil", sandbox_user)
     n_drift = salida2.count("DRIFT")
     res(codigo2 == 2 and n_drift >= 5, "A37",
-        "Tras la pisada, verificar-ui devuelve exit 2 y lista las derivas",
+        "Tras la pisada (aquarius), verificar-ui devuelve exit 2 y lista las derivas",
         "exit=%r drifts=%d" % (codigo2, n_drift))
 
     codigo0, salida0 = correr_ui("reparar-ui", "--perfil", sandbox_user)
     codigoV, salidaV = correr_ui("verificar-ui", "--perfil", sandbox_user)
     res(codigo0 == 0 and codigoV == 0, "A37",
-        "reparar-ui restaura la UI y la verificacion final da 0 derivas",
+        "reparar-ui (aquarius) restaura la UI y la verificacion final da 0 derivas",
         "reparar=%r verificar=%r" % (codigo0, codigoV))
 
-    # 3) Writer abre el sandbox reparado: esquema/estados efectivos correctos
     with lo.Sesion("file:///D:/temp/lo-pruebas/sandbox-a37", "lopruebag37") as ctx:
         esquema = lo.leer(ctx, "/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme")
         estilo = lo.leer(ctx, "/org.openoffice.Office.Common/Misc", "SymbolStyle")
@@ -440,19 +443,31 @@ def main():
             rulers = doc.CurrentController.ViewSettings.ShowRulers
         finally:
             doc.close(True)
-        _esperado_a37 = ui_guard.cargar_manifest()["xcu_scheme"]["node"]
-        res(esquema == _esperado_a37 and estilo == "sifr_dark_svg" and txt_v is False and txt_cs is False and rulers is False,
-            "A37", "El sandbox reparado abre en Writer con esquema del manifiesto (%s) + Sifr Dark + formato oculto no contextual y sin reglas" % _esperado_a37,
+        res(esquema == "Aquarius Abismo" and estilo == "sifr_dark_svg" and txt_v is False and txt_cs is False and rulers is False,
+            "A37", "Sandbox aquarius abre en Writer con Aquarius Abismo + Sifr Dark + formato oculto y sin reglas",
             "esquema=%r estilo=%r txtV=%r txtCS=%r rulers=%r" % (esquema, estilo, txt_v, txt_cs, rulers))
     codigoP, _ = correr_ui("verificar-ui", "--perfil", sandbox_user)
-    res(codigoP == 0, "A37", "Tras la sesion de Writer, verificar-ui sigue en 0 (el XCU reescrito se conserva)",
+    res(codigoP == 0, "A37", "Tras la sesion de Writer (aquarius), verificar-ui sigue en 0",
         "exit=%r" % codigoP)
+
+    # 2) Probar espacio por defecto 'word' (Ribbon Tabbed, no destructivo, retira barra podada Aquarius)
+    cod_w, out_w = correr_ui("cambiar-espacio", "--perfil", sandbox_user, "--espacio", "word", "--tema", "word_gris_oscuro")
+    std_sbx = os.path.join(sandbox_user, man_malo["standardbar_rel"].replace("/", os.sep))
+    with lo.Sesion("file:///D:/temp/lo-pruebas/sandbox-a37", "lopruebag37w") as ctx:
+        esquema_w = lo.leer(ctx, "/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme")
+        estilo_w = lo.leer(ctx, "/org.openoffice.Office.Common/Misc", "SymbolStyle")
+        aw_w = lo.leer(ctx, "/org.openoffice.Office.UI.ToolbarMode", "ActiveWriter")
+        wa_w = lo.config(ctx, "/org.openoffice.Office.UI.ToolbarMode/Applications/Writer").getByName("Active")
+        res(cod_w == 0 and not os.path.exists(std_sbx)
+            and esquema_w == "Aquarius Word Gris Oscuro" and estilo_w == "colibre_dark_svg"
+            and aw_w == "notebookbar.ui" and wa_w == "notebookbar.ui",
+            "A37-word", "Modo word (default): Ribbon notebookbar.ui, colibre_dark_svg, barra podada retirada",
+            "cod=%r std_existe=%s esq=%r icon=%r aw=%r wa=%r" % (cod_w, os.path.exists(std_sbx), esquema_w, estilo_w, aw_w, wa_w))
 
     # F2.2a: segundo reparar-ui sobre el sandbox ya limpio = no-op: sin respaldo nuevo,
     # sin reescribir XCU/standardbar/menubar y sin retirar el .pack centinela.
     man_sbx = ui_guard.cargar_manifest()
     rutas_sbx = ("registrymodifications.xcu",
-                 man_sbx["standardbar_rel"].replace("/", os.sep),
                  man_sbx["menubar_rel"].replace("/", os.sep))
     pack_sbx = os.path.join(sandbox_user, "pack", man_sbx["standardbar_rel"].replace("/", os.sep))
     os.makedirs(os.path.dirname(pack_sbx), exist_ok=True)

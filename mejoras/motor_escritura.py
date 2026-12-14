@@ -43,6 +43,10 @@ try:
     from com.sun.star.util import XModifyListener
     from com.sun.star.view import XSelectionChangeListener
     try:
+        from com.sun.star.awt import XCallback
+    except Exception:
+        XCallback = object
+    try:
         # XCloseListener/XCloseBroadcaster ya no existen en esta build de LO (tipo desconocido):
         # el cierre se escucha con los eventos de documento (OnClose/disposing).
         from com.sun.star.document import XDocumentEventListener
@@ -52,6 +56,7 @@ except Exception:  # permite pruebas unitarias puras en Python del sistema
     uno = None
     unohelper = object
     PropertyValue = None
+    XCallback = object
     XDocumentEventListener = object
     XModifyListener = object
     XSelectionChangeListener = object
@@ -3193,10 +3198,62 @@ def registrar_cierre_sprint(doc, carpeta, minutos, palabras_netas):
         return "Error al registrar el cierre del sprint: %s" % e
 
 
-_CONTADOR_ESTADO = {"listener": None, "doc": None, "ctrl": None, "pid": None, "proc": None}
+_CONTADOR_ESTADO = {
+    "listener": None, "doc": None, "ctrl": None, "pid": None, "proc": None,
+    "palette_nonce": 0, "pal_inicio_sesion": None, "ts_inicio_sesion": 0.0,
+    "datos_dir": "", "ultimo_doc": "", "puente": None,
+}
 import threading as _threading_contador
 _CONTADOR_LOCK = _threading_contador.Lock()
 _CONTADOR_BASES = (unohelper.Base, XModifyListener, XSelectionChangeListener) if uno is not None else (object,)
+_CALLBACK_BASES = (unohelper.Base, XCallback) if uno is not None else (object,)
+
+
+def _dir_scripts_python():
+    def _norm(ruta):
+        if ruta.lower().startswith("file:"):
+            ruta = ruta[5:].lstrip("/\\")
+        ruta = ruta.replace("/", "\\")
+        return os.path.abspath(ruta)
+
+    cands = []
+    try:
+        user = _servicio("com.sun.star.util.PathSubstitution").substituteVariables("$(user)", True)
+        cands.append(os.path.join(_norm(user), "Scripts", "python"))
+    except Exception:
+        pass
+    try:
+        cands.append(os.path.dirname(_norm(__file__)))
+    except Exception:
+        pass
+    for c in cands:
+        if c and os.path.isdir(c):
+            return c
+    return os.path.dirname(os.path.abspath(__file__))
+
+
+def _importar_modulo_local(nombre):
+    import importlib.util
+    carpeta = _dir_scripts_python()
+    for base in (carpeta, os.path.dirname(os.path.abspath(__file__))):
+        ruta = os.path.join(base, nombre + ".py")
+        if os.path.exists(ruta):
+            spec = importlib.util.spec_from_file_location("aq_mod_" + nombre, ruta)
+            mod = importlib.util.module_from_spec(spec)
+            spec.loader.exec_module(mod)
+            return mod
+    return None
+
+
+def _user_dir_actual():
+    try:
+        user = _servicio("com.sun.star.util.PathSubstitution").substituteVariables("$(user)", True)
+        if user.lower().startswith("file:"):
+            return uno.fileUrlToSystemPath(user)
+        return os.path.abspath(user)
+    except Exception:
+        ug = _importar_modulo_local("ui_guard")
+        return ug.resolver_perfil("real") if ug else ""
 
 
 def _terminar_pildora(proc):
@@ -3226,9 +3283,17 @@ class _EscuchaContador(*_CONTADOR_BASES):
         self.ultimo = 0.0
         self.cache_sin = (None, None)
         self._cerrado = False
+        self._pal_inicio = None
+        self._ultimo_pal = 0
+        self._ts_inicio = time.time()
+        self._doc_titulo = "Sin título"
         self.ctrl = None
         try:
             self.ctrl = doc.getCurrentController()
+        except Exception:
+            pass
+        try:
+            self._doc_titulo = str(getattr(doc, "Title", "") or "Sin título")
         except Exception:
             pass
 
@@ -3243,25 +3308,52 @@ class _EscuchaContador(*_CONTADOR_BASES):
             return
         self._quizas_emitir()
 
-    def disposing(self, ev):
-        # El documento se esta disponiendo: NO llamar de vuelta a su UNO
-        # (removeModifyListener/removeSelectionChangeListener reentran al puente
-        # durante el dispose: ese patron causo el cuelgue del sprint en A07/A09).
-        # Solo marcar cerrado, limpiar el estado global SI este listener es el
-        # vigente y terminar el proceso de la pildora (externo, sin UNO).
-        # LO descarta el listener solo.
-        self._cerrado = True
+    def _finalizar_recursos(self):
         proc = None
+        puente = None
         if _CONTADOR_ESTADO.get("listener") is self:
             proc = _CONTADOR_ESTADO.get("proc")
+            puente = _CONTADOR_ESTADO.get("puente")
             _CONTADOR_ESTADO["listener"] = None
             _CONTADOR_ESTADO["doc"] = None
             _CONTADOR_ESTADO["ctrl"] = None
             _CONTADOR_ESTADO["pid"] = None
             _CONTADOR_ESTADO["proc"] = None
+            _CONTADOR_ESTADO["puente"] = None
+        if puente is not None:
+            try:
+                puente.detener()
+            except Exception:
+                pass
+        _terminar_hijas_y_tts()
+        _terminar_pildora(proc)
+        # Telemetría local de sesión (puro Python, cero UNO)
+        try:
+            if self._pal_inicio is not None and self.ruta_json:
+                netas = max(0, int(self._ultimo_pal) - int(self._pal_inicio))
+                dur = time.time() - self._ts_inicio
+                if netas > 0 or dur >= 60.0:
+                    hp = _importar_modulo_local("herramientas_prosa")
+                    if hp is not None:
+                        datos_dir = os.path.dirname(os.path.abspath(self.ruta_json))
+                        hp.registrar_sesion_escritura(
+                            os.path.join(datos_dir, "sesiones-escritura.jsonl"),
+                            self._doc_titulo,
+                            netas,
+                            dur,
+                            tipo="sesion",
+                        )
+        except Exception:
+            pass
+
+    def disposing(self, ev):
+        # El documento se esta disponiendo: NO llamar de vuelta a su UNO
+        # (removeModifyListener/removeSelectionChangeListener reentran al puente
+        # durante el dispose: ese patron causo el cuelgue del sprint en A07/A09).
+        self._cerrado = True
         self.doc = None  # no retener el documento dispuesto
         self.ctrl = None
-        _terminar_pildora(proc)
+        self._finalizar_recursos()
 
     def cerrar(self):
         # Ruta normal (detener_contador): idempotente, con la marca _cerrado puesta
@@ -3280,15 +3372,7 @@ class _EscuchaContador(*_CONTADOR_BASES):
                 self.ctrl.removeSelectionChangeListener(self)
         except Exception:
             pass
-        proc = None
-        if _CONTADOR_ESTADO.get("listener") is self:
-            proc = _CONTADOR_ESTADO.get("proc")
-            _CONTADOR_ESTADO["listener"] = None
-            _CONTADOR_ESTADO["doc"] = None
-            _CONTADOR_ESTADO["ctrl"] = None
-            _CONTADOR_ESTADO["pid"] = None
-            _CONTADOR_ESTADO["proc"] = None
-        _terminar_pildora(proc)
+        self._finalizar_recursos()
 
     def _quizas_emitir(self):
         if self._cerrado:
@@ -3349,6 +3433,14 @@ class _EscuchaContador(*_CONTADOR_BASES):
                     total_pal = len(_RE_PALABRA.findall(_txt_fb))
             except Exception:
                 pass
+        if self._pal_inicio is None:
+            self._pal_inicio = total_pal
+        self._ultimo_pal = total_pal
+        try:
+            self._doc_titulo = str(getattr(self.doc, "Title", "") or self._doc_titulo)
+        except Exception:
+            pass
+
         paginas = 0
         try:
             if self.ctrl is not None:
@@ -3382,12 +3474,45 @@ class _EscuchaContador(*_CONTADOR_BASES):
                                "meta_palabras": int(_ls.meta_palabras), "meta_min": int(_ls.meta_min)}
             except Exception:
                 sprint_info = None
+
+        # Estado Powerhouse (workspace, theme, meta, hoy, TTS, palette_nonce)
+        ws_estado = {"workspace": "word", "theme": "word_gris_oscuro", "session_goal_words": 500, "dialogue_style": "raya"}
+        try:
+            ug = _importar_modulo_local("ui_guard")
+            if ug is not None:
+                udir = _user_dir_actual()
+                if udir:
+                    ws_estado = ug.cargar_estado_workspace(udir)
+        except Exception:
+            pass
+
+        pal_sesion = max(0, total_pal - int(self._pal_inicio or 0))
+        pal_hoy_hist = 0
+        try:
+            datos_dir = os.path.dirname(os.path.abspath(self.ruta_json))
+            hp = _importar_modulo_local("herramientas_prosa")
+            if hp is not None:
+                pal_hoy_hist = hp.resumen_sesiones_hoy(os.path.join(datos_dir, "sesiones-escritura.jsonl")).get("palabras_hoy", 0)
+        except Exception:
+            pass
+
         datos = {"palabras": total_pal, "caracteres": total_car, "paginas": paginas,
                  "sel_palabras": len(_RE_PALABRA.findall(sel_txt)) if sel_txt else 0,
                  "sel_caracteres": len(sel_txt) if sel_txt else 0,
                  "sin_espacios": sin_esp, "sel_sin_espacios": sel_sin,
                  "statusbar": statusbar_vis, "sprint": sprint_info,
-                 "metrica": metrica, "ts": int(time.time() * 1000)}
+                 "metrica": metrica, "ts": int(time.time() * 1000),
+                 "palabras_sesion": pal_sesion,
+                 "palabras_hoy": pal_hoy_hist + pal_sesion,
+                 "meta_sesion": int(ws_estado.get("session_goal_words", 500)),
+                 "workspace": ws_estado.get("workspace", "word"),
+                 "theme": ws_estado.get("theme", "word_gris_oscuro"),
+                 "dialogue_style": ws_estado.get("dialogue_style", "raya"),
+                 "page_preset": ws_estado.get("page_preset", "word_a4"),
+                 "show_rulers": bool(ws_estado.get("show_rulers", False)),
+                 "tts_activo": _TTS.esta_activo() if _TTS is not None else False,
+                 "palette_nonce": int(_CONTADOR_ESTADO.get("palette_nonce", 0)),
+                 "documento": self._doc_titulo}
         import threading as _th
         tmp = "%s.%d.tmp" % (self.ruta_json, _th.get_ident())
         with open(tmp, "w", encoding="utf-8") as f:
@@ -3504,6 +3629,8 @@ def iniciar_contador(doc, ruta_json, ruta_metrica, lanzar=True, ruta_log=None):
         _CONTADOR_ESTADO["listener"] = esc
         _CONTADOR_ESTADO["doc"] = doc
         _CONTADOR_ESTADO["ctrl"] = ctrl
+        if ruta_json:
+            _CONTADOR_ESTADO["datos_dir"] = os.path.dirname(os.path.abspath(ruta_json))
         esc._emitir()
         if lanzar:
             py = _python_gui()
@@ -3517,6 +3644,12 @@ def iniciar_contador(doc, ruta_json, ruta_metrica, lanzar=True, ruta_log=None):
             args = [py, script, "--pid", str(os.getpid()), "--json", ruta_json, "--metrica", ruta_metrica]
             if ruta_log:
                 args += ["--log", ruta_log]
+            user_dir = _user_dir_actual()
+            if user_dir:
+                args += ["--perfil", user_dir]
+            if _CONTADOR_ESTADO.get("datos_dir"):
+                args += ["--cmd", os.path.join(_CONTADOR_ESTADO["datos_dir"], "aquarius-cmd.json")]
+                args += ["--resp", os.path.join(_CONTADOR_ESTADO["datos_dir"], "aquarius-resp.json")]
             try:
                 if ctrl is not None:
                     ps = ctrl.getFrame().getContainerWindow().getPosSize()
@@ -3530,6 +3663,17 @@ def iniciar_contador(doc, ruta_json, ruta_metrica, lanzar=True, ruta_log=None):
             except Exception as e:
                 detener_contador()
                 return "Error al abrir la píldora flotante: %s" % e
+            # Iniciar puente bidireccional HUD -> Writer
+            if _CONTADOR_ESTADO.get("datos_dir"):
+                try:
+                    puente = _PuenteComandos(
+                        os.path.join(_CONTADOR_ESTADO["datos_dir"], "aquarius-cmd.json"),
+                        os.path.join(_CONTADOR_ESTADO["datos_dir"], "aquarius-resp.json"),
+                    )
+                    puente.iniciar()
+                    _CONTADOR_ESTADO["puente"] = puente
+                except Exception:
+                    pass
             # ConcentracionEn oculta la barra de estado justo despues de iniciar_contador:
             # reemitir brevemente para actualizar statusbar=False y asentar el margen inferior.
             try:
@@ -3555,10 +3699,18 @@ def detener_contador():
     else:
         # Sin listener vigente: barrer un proceso huerfano si quedo registrado (sin tocar UNO).
         proc = _CONTADOR_ESTADO.get("proc")
+        puente = _CONTADOR_ESTADO.get("puente")
         _CONTADOR_ESTADO["doc"] = None
         _CONTADOR_ESTADO["ctrl"] = None
         _CONTADOR_ESTADO["pid"] = None
         _CONTADOR_ESTADO["proc"] = None
+        _CONTADOR_ESTADO["puente"] = None
+        if puente is not None:
+            try:
+                puente.detener()
+            except Exception:
+                pass
+        _terminar_hijas_y_tts()
         _terminar_pildora(proc)
     return "OK"
 
@@ -3566,6 +3718,852 @@ def detener_contador():
 def contador_activo():
     """True si el listener de métricas del contador flotante está registrado."""
     return _CONTADOR_ESTADO.get("listener") is not None
+
+
+# ==============================================================================
+# 10. Powerhouse Aquarius v2 (Puente AsyncCallback, Auditor, Diálogos, TTS, Export, Estudio)
+# ==============================================================================
+MAPA_CAMBIOS_UNO = {
+    "modo_concentracion": "vivo",
+    "reglas": "vivo",
+    "barra_estado": "vivo",
+    "hud_flotante": "vivo",
+    "geometria_pagina": "vivo",
+    "auditor_prosa": "vivo",
+    "ir_a_hallazgo": "vivo",
+    "pulir_dialogos": "vivo",
+    "restablecer_tinta": "vivo",
+    "leer_en_voz_toggle": "vivo",
+    "guardar_snapshot": "vivo",
+    "exportar_limpio": "vivo",
+    "tema_mismo_cromo": "vivo",
+    "tema_cambio_cromo": "recarga_segura",
+    "espacio_trabajo": "recarga_segura",
+}
+
+_TTS = None
+_VENTANAS_HIJAS = []
+_HIJAS_LOCK = _threading_contador.Lock()
+
+
+def _obtener_tts():
+    global _TTS
+    if _TTS is None:
+        hp = _importar_modulo_local("herramientas_prosa")
+        if hp is not None:
+            _TTS = hp.ControladorTTS()
+    return _TTS
+
+
+def _registrar_ventana_hija(proc):
+    if proc is None:
+        return
+    with _HIJAS_LOCK:
+        _VENTANAS_HIJAS[:] = [p for p in _VENTANAS_HIJAS if p.poll() is None]
+        _VENTANAS_HIJAS.append(proc)
+
+
+def _terminar_hijas_y_tts():
+    global _TTS
+    if _TTS is not None:
+        try:
+            _TTS.detener()
+        except Exception:
+            pass
+    with _HIJAS_LOCK:
+        procs = list(_VENTANAS_HIJAS)
+        _VENTANAS_HIJAS.clear()
+    for p in procs:
+        _terminar_pildora(p)
+
+
+def _doc_activo(doc=None):
+    if doc is not None:
+        return doc
+    d = _CONTADOR_ESTADO.get("doc")
+    if d is not None:
+        return d
+    try:
+        comp = _servicio("com.sun.star.frame.Desktop").getCurrentComponent()
+        if comp is not None and comp.supportsService("com.sun.star.text.TextDocument"):
+            return comp
+    except Exception:
+        pass
+    return None
+
+
+def _datos_dir_actual(datos_dir=""):
+    if datos_dir:
+        return datos_dir
+    if _CONTADOR_ESTADO.get("datos_dir"):
+        return _CONTADOR_ESTADO["datos_dir"]
+    udir = _user_dir_actual()
+    return os.path.join(udir, "datos") if udir else tempfile.gettempdir()
+
+
+def abrir_paleta_comandos(doc=None):
+    """Dispara la apertura de la Paleta de Comandos (Ctrl+Alt+A) en el HUD."""
+    _CONTADOR_ESTADO["palette_nonce"] = int(_CONTADOR_ESTADO.get("palette_nonce", 0)) + 1
+    esc = _CONTADOR_ESTADO.get("listener")
+    if esc is not None:
+        esc._emitir_seguro()
+        return "OK"
+    # Si el contador no estaba iniciado, iniciarlo primero
+    d = _doc_activo(doc)
+    ddir = _datos_dir_actual()
+    if d is not None:
+        r = iniciar_contador(
+            d,
+            os.path.join(ddir, "contador-metricas.json"),
+            os.path.join(ddir, "contador-metrica.txt"),
+            True,
+            os.path.join(ddir, "contador-overlay.log"),
+        )
+        return r
+    return "OK"
+
+
+def _lanzar_script_ui(nombre_script, args):
+    py = _python_gui()
+    if not py:
+        return "Error: no se encontró pythonw con tkinter."
+    carpeta = _dir_scripts_python()
+    ruta = os.path.join(carpeta, nombre_script)
+    if not os.path.exists(ruta):
+        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), nombre_script)
+    if not os.path.exists(ruta):
+        return f"Error: no encuentro {nombre_script}"
+    proc = subprocess.Popen(
+        [py, ruta] + list(args),
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        env=_env_sin_python_de_lo(),
+    )
+    _registrar_ventana_hija(proc)
+    return "OK"
+
+
+def abrir_estudio_visual(doc=None, datos_dir=""):
+    ddir = _datos_dir_actual(datos_dir)
+    udir = _user_dir_actual() or "real"
+    cmd_path = os.path.join(ddir, "aquarius-cmd.json")
+    return _lanzar_script_ui("estudio_temas.py", ["--perfil", udir, "--cmd", cmd_path])
+
+
+def _extraer_parrafos_doc(doc):
+    parrafos = []
+    try:
+        enum = doc.Text.createEnumeration()
+        while enum.hasMoreElements():
+            el = enum.nextElement()
+            try:
+                el.createEnumeration()
+            except Exception:
+                continue
+            parrafos.append(el.getString())
+    except Exception:
+        pass
+    return parrafos
+
+
+def _analizar_para_auditor_json(doc, ruta_json_salida):
+    hp = _importar_modulo_local("herramientas_prosa")
+    if hp is None:
+        return "Error: falta herramientas_prosa.py"
+    parrafos = _extraer_parrafos_doc(doc)
+    res = hp.auditar_prosa_detallada(parrafos)
+    res["documento"] = str(getattr(doc, "Title", "") or "Documento")
+    hp._atomico_escribir_json(ruta_json_salida, res)
+    return res
+
+
+def abrir_auditor_prosa(doc=None, datos_dir=""):
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: no hay documento Writer activo."
+    ddir = _datos_dir_actual(datos_dir)
+    os.makedirs(ddir, exist_ok=True)
+    ruta_datos = os.path.join(ddir, "auditor-datos.json")
+    ruta_cmd = os.path.join(ddir, "aquarius-cmd.json")
+    res = _analizar_para_auditor_json(d, ruta_datos)
+    if isinstance(res, str):
+        return res
+    args = ["--modo", "auditor", "--datos", ruta_datos, "--cmd", ruta_cmd]
+    try:
+        ug = _importar_modulo_local("ui_guard")
+        et = _importar_modulo_local("estudio_temas")
+        if ug and et:
+            ws = ug.cargar_estado_workspace(_user_dir_actual())
+            t = et.resolver_tema(ws.get("theme", "word_gris_oscuro"))
+            if int(t.get("application_appearance", 2)) == 1:
+                args.append("--claro")
+    except Exception:
+        pass
+    return _lanzar_script_ui("auditor_prosa_ui.py", args)
+
+
+def ir_a_hallazgo_doc(doc, parrafo_idx, inicio=0, fin=0):
+    """Mueve el ViewCursor al párrafo y rango exacto sin modificar el documento."""
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: sin documento activo."
+    try:
+        idx_objetivo = max(0, int(parrafo_idx))
+        enum = d.Text.createEnumeration()
+        actual = 0
+        p_obj = None
+        while enum.hasMoreElements():
+            el = enum.nextElement()
+            try:
+                el.createEnumeration()
+            except Exception:
+                continue
+            if actual == idx_objetivo:
+                p_obj = el
+                break
+            actual += 1
+        if p_obj is None:
+            return "Error: párrafo fuera de rango."
+        txt = d.Text
+        cur = txt.createTextCursorByRange(p_obj.getStart())
+        ini = max(0, int(inicio))
+        longitud = max(0, int(fin) - ini)
+        if ini > 0:
+            cur.goRight(ini, False)
+        if longitud > 0:
+            cur.goRight(longitud, True)
+        ctrl = d.getCurrentController()
+        vc = ctrl.getViewCursor()
+        vc.gotoRange(cur.getStart(), False)
+        if longitud > 0:
+            vc.gotoRange(cur.getEnd(), True)
+        return "OK"
+    except Exception as e:
+        return "Error: %s" % e
+
+
+def pulir_dialogos_doc(doc, estilo=""):
+    """Pule diálogos en `doc` en estilo configurable ('raya', 'angulares', 'inglesas')
+    con UndoContext estrictamente perezoso (0 pasos Undo si no hubo cambios)."""
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: sin documento Writer activo."
+    hp = _importar_modulo_local("herramientas_prosa")
+    if hp is None:
+        return "Error: falta herramientas_prosa.py"
+    if not estilo:
+        try:
+            ug = _importar_modulo_local("ui_guard")
+            if ug:
+                estilo = ug.cargar_estado_workspace(_user_dir_actual()).get("dialogue_style", "raya")
+        except Exception:
+            estilo = "raya"
+    estilo = estilo or "raya"
+
+    totales = collections.Counter()
+    parrafos_cambiados = 0
+    estilos_codigo = {"Preformatted Text", "Texto preformateado", "Source Text"}
+    fuentes_mono = {"Consolas", "Courier New", "Courier", "DejaVu Sans Mono",
+                    "Liberation Mono", "Lucida Console", "Cascadia Code", "Cascadia Mono"}
+    um = None
+    undo_abierto = False
+
+    def _asegurar_undo():
+        nonlocal um, undo_abierto
+        if undo_abierto:
+            return
+        try:
+            um = d.getUndoManager()
+            um.enterUndoContext(f"Pulir diálogos ({estilo})")
+            undo_abierto = True
+        except Exception:
+            um = None
+
+    def _procesar(enum):
+        nonlocal parrafos_cambiados
+        while enum.hasMoreElements():
+            p = enum.nextElement()
+            try:
+                p.createEnumeration()
+            except Exception:
+                continue
+            try:
+                nombre_est = p.ParaStyleName
+                est_l = nombre_est.lower()
+                if nombre_est in estilos_codigo or est_l.startswith("list") or "numerac" in est_l or "viñeta" in est_l:
+                    continue
+                if p.CharFontName in fuentes_mono or _tiene_codigo_en_linea(p, fuentes_mono):
+                    continue
+            except Exception:
+                pass
+            viejo = p.getString()
+            if not viejo:
+                continue
+            nuevo, c = hp.normalizar_dialogos_estilo(viejo, estilo=estilo)
+            if nuevo != viejo:
+                _asegurar_undo()
+                if _aplicar_diff_quirurgico_parrafo(p, viejo, nuevo):
+                    parrafos_cambiados += 1
+                    for k, v in c.items():
+                        if v:
+                            totales[k] += v
+
+    try:
+        _procesar(d.Text.createEnumeration())
+        try:
+            tablas = d.getTextTables()
+            for ti in range(tablas.getCount()):
+                tabla = tablas.getByIndex(ti)
+                for nombre_c in tabla.CellNames:
+                    try:
+                        _procesar(tabla.getCellByName(nombre_c).getText().createEnumeration())
+                    except Exception:
+                        pass
+        except Exception:
+            pass
+        try:
+            notas = d.getFootnotes()
+            for ni in range(notas.getCount()):
+                _procesar(notas.getByIndex(ni).getText().createEnumeration())
+        except Exception:
+            pass
+    finally:
+        if undo_abierto and um is not None:
+            try:
+                um.leaveUndoContext()
+            except Exception:
+                pass
+
+    if parrafos_cambiados == 0:
+        return f"Diálogos ya limpios (estilo {estilo})."
+    return f"Diálogos pulidos ({estilo}) en {parrafos_cambiados} párrafo(s) (1 Ctrl+Z)."
+
+
+def leer_en_voz_toggle(doc=None, simular=False, texto_override=None):
+    """Alterna lectura en voz alta local asíncrona (Play/Stop) sin bloquear Writer."""
+    tts = _obtener_tts()
+    if tts is None:
+        return "Error: falta herramientas_prosa.py"
+    if tts.esta_activo():
+        res = tts.detener()
+        esc = _CONTADOR_ESTADO.get("listener")
+        if esc is not None:
+            esc._emitir_seguro()
+        return res["mensaje"]
+    d = _doc_activo(doc)
+    texto = (texto_override or "").strip()
+    if not texto and d is not None:
+        _rv, texto = _obtener_seleccion(d)
+        texto = texto.strip()
+        if not texto:
+            texto = _texto_bajo_cursor(d).strip()
+    res = tts.iniciar(texto, simular=simular)
+    esc = _CONTADOR_ESTADO.get("listener")
+    if esc is not None:
+        esc._emitir_seguro()
+    return res["mensaje"]
+
+
+def guardar_snapshot_doc(doc=None, carpeta_datos="", nota="", abrir_diff=False):
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: sin documento Writer activo."
+    hp = _importar_modulo_local("herramientas_prosa")
+    if hp is None:
+        return "Error: falta herramientas_prosa.py"
+    ddir = _datos_dir_actual(carpeta_datos)
+    titulo = str(getattr(d, "Title", "") or "Sin título")
+    texto = "\n".join(_extraer_parrafos_doc(d))
+    previos = hp.listar_snapshots(ddir, titulo)
+    guardado = hp.guardar_snapshot(ddir, titulo, texto, nota=nota)
+    diff_info = {"agregadas": 0, "eliminadas": 0, "delta_palabras": 0, "unificado": "", "sin_cambios": True}
+    if previos:
+        try:
+            anterior = hp.leer_snapshot(previos[0]["ruta"])
+            diff_info = hp.diff_snapshot(
+                anterior.get("texto", ""), texto,
+                etiqueta_a=anterior.get("timestamp", "Anterior"),
+                etiqueta_b=guardado["timestamp"],
+            )
+        except Exception:
+            pass
+    if abrir_diff:
+        diff_json = os.path.join(ddir, "snapshot-diff.json")
+        payload = dict(diff_info)
+        payload["documento"] = titulo
+        payload["etiqueta_a"] = previos[0].get("timestamp", "Anterior") if previos else "Nuevo"
+        payload["etiqueta_b"] = guardado["timestamp"]
+        hp._atomico_escribir_json(diff_json, payload)
+        _lanzar_script_ui("auditor_prosa_ui.py", ["--modo", "diff", "--datos", diff_json])
+    return (
+        f"Snapshot guardado ({guardado['palabras']} pal.)"
+        + (f" · Δ {diff_info['delta_palabras']:+d} pal." if previos else " (primer snapshot)")
+    )
+
+
+def _extraer_bloques_doc(doc):
+    bloques = []
+    enum = doc.Text.createEnumeration()
+    while enum.hasMoreElements():
+        p = enum.nextElement()
+        try:
+            sub = p.createEnumeration()
+        except Exception:
+            continue
+        txt_p = p.getString()
+        if txt_p.strip() in ("* * *", "---", "***"):
+            bloques.append({"tipo": "hr", "runs": []})
+            continue
+        est = str(getattr(p, "ParaStyleName", "") or "")
+        est_l = est.lower()
+        if "heading 1" in est_l or "título 1" in est_l or est == "Title":
+            tipo = "h1"
+        elif "heading 2" in est_l or "título 2" in est_l:
+            tipo = "h2"
+        elif "heading" in est_l or "título" in est_l:
+            tipo = "h3"
+        elif "quote" in est_l or "cita" in est_l:
+            tipo = "quote"
+        else:
+            tipo = "p"
+        runs = []
+        while sub.hasMoreElements():
+            tr = sub.nextElement()
+            try:
+                if tr.TextPortionType != "Text":
+                    continue
+            except Exception:
+                continue
+            s_tr = tr.getString()
+            if not s_tr:
+                continue
+            bold = float(getattr(tr, "CharWeight", 100.0) or 100.0) >= 150.0
+            post = getattr(tr, "CharPosture", None)
+            post_val = str(getattr(post, "value", post) or "")
+            ital = post_val in ("ITALIC", "OBLIQUE")
+            link = str(getattr(tr, "HyperLinkURL", "") or "") or None
+            runs.append({"texto": s_tr, "bold": bold, "italic": ital, "link": link})
+        if runs:
+            bloques.append({"tipo": tipo, "runs": runs})
+    return bloques
+
+
+def _copiar_portapapeles_win(texto):
+    try:
+        import tkinter as _tk
+        r = _tk.Tk()
+        r.withdraw()
+        r.clipboard_clear()
+        r.clipboard_append(texto)
+        r.update()
+        r.destroy()
+        return True
+    except Exception:
+        try:
+            subprocess.run(["clip"], input=texto.encode("utf-16-le"), check=True)
+            return True
+        except Exception:
+            return False
+
+
+def exportar_editorial_doc(doc=None, formato="ao3_html", ruta_destino=""):
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: sin documento Writer activo."
+    hp = _importar_modulo_local("herramientas_prosa")
+    if hp is None:
+        return "Error: falta herramientas_prosa.py"
+    fmt = (formato or "ao3_html").strip().lower()
+    titulo = re.sub(r'[\\/:*?"<>|]+', "_", str(getattr(d, "Title", "") or "documento")).strip() or "documento"
+    carpeta_base = os.path.join(os.path.expanduser("~"), "Documents")
+    try:
+        url = d.getURL()
+        if url and url.startswith("file:"):
+            carpeta_base = os.path.dirname(uno.fileUrlToSystemPath(url))
+    except Exception:
+        pass
+
+    if fmt in ("ao3_html", "ao3_portapapeles"):
+        bloques = _extraer_bloques_doc(d)
+        html_out = hp.bloques_a_html_ao3(bloques)
+        if fmt == "ao3_portapapeles":
+            ok_clip = _copiar_portapapeles_win(html_out)
+            if ok_clip:
+                return f"HTML limpio (AO3) copiado al portapapeles ({len(html_out)} chars)."
+        dest = ruta_destino or os.path.join(carpeta_base, f"{titulo}-ao3.html")
+        hp._atomico_escribir_texto(dest, html_out)
+        return f"Exportado HTML AO3: {dest}"
+
+    if fmt == "markdown":
+        bloques = _extraer_bloques_doc(d)
+        md_out = hp.bloques_a_markdown_limpio(bloques)
+        dest = ruta_destino or os.path.join(carpeta_base, f"{titulo}.md")
+        hp._atomico_escribir_texto(dest, md_out)
+        return f"Exportado Markdown limpio: {dest}"
+
+    if fmt == "docx":
+        dest = ruta_destino or os.path.join(carpeta_base, f"{titulo}.docx")
+        d.storeToURL(uno.systemPathToFileUrl(dest), (_pv("FilterName", "MS Word 2007 XML"), _pv("Overwrite", True)))
+        return f"Exportado DOCX: {dest}"
+
+    if fmt == "pdf":
+        dest = ruta_destino or os.path.join(carpeta_base, f"{titulo}.pdf")
+        d.storeToURL(uno.systemPathToFileUrl(dest), (_pv("FilterName", "writer_pdf_Export"), _pv("Overwrite", True)))
+        return f"Exportado PDF: {dest}"
+
+    return f"Error: formato desconocido '{formato}'."
+
+
+def aplicar_geometria_pagina(doc=None, preset_id="manuscrito_editorial"):
+    """Aplica preset de geometría de página (márgenes, tamaño, tipografía e interlineado de cuerpo)."""
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: sin documento Writer activo."
+    et = _importar_modulo_local("estudio_temas")
+    if et is None:
+        return "Error: falta estudio_temas.py"
+    data = et.cargar_temas_v2()
+    presets = data.get("page_presets") or {}
+    pr = presets.get(preset_id)
+    if not pr:
+        return f"Error: preset de página desconocido '{preset_id}'."
+    um = None
+    undo_abierto = False
+    try:
+        try:
+            um = d.getUndoManager()
+            um.enterUndoContext("Aplicar geometría de página")
+            undo_abierto = True
+        except Exception:
+            um = None
+        est_pg = _estilo_pagina_actual(d)
+        pfam = d.StyleFamilies.getByName("PageStyles")
+        if pfam.hasByName(est_pg):
+            pg = pfam.getByName(est_pg)
+            pg.Width = int(float(pr["width_mm"]) * 100)
+            pg.Height = int(float(pr["height_mm"]) * 100)
+            pg.TopMargin = int(float(pr["margin_top_mm"]) * 100)
+            pg.BottomMargin = int(float(pr["margin_bottom_mm"]) * 100)
+            pg.LeftMargin = int(float(pr["margin_left_mm"]) * 100)
+            pg.RightMargin = int(float(pr["margin_right_mm"]) * 100)
+        pstyles = d.StyleFamilies.getByName("ParagraphStyles")
+        for nombre in ("Text body", "Cuerpo de texto", "Standard"):
+            if pstyles.hasByName(nombre):
+                st = pstyles.getByName(nombre)
+                st.CharFontName = pr["font_name"]
+                st.CharHeight = float(pr["font_size_pt"])
+                try:
+                    from com.sun.star.style import LineSpacing
+                    ls = LineSpacing()
+                    ls.Mode = 0
+                    ls.Height = int(pr["line_spacing_pct"])
+                    st.ParaLineSpacing = ls
+                except Exception:
+                    pass
+                st.ParaFirstLineIndent = int(float(pr["first_line_indent_mm"]) * 100)
+        ug = _importar_modulo_local("ui_guard")
+        if ug:
+            udir = _user_dir_actual()
+            if udir:
+                ws = ug.cargar_estado_workspace(udir)
+                ws["page_preset"] = preset_id
+                ug.escribir_estado_workspace(udir, ws)
+    finally:
+        if undo_abierto and um is not None:
+            try:
+                um.leaveUndoContext()
+            except Exception:
+                pass
+    esc = _CONTADOR_ESTADO.get("listener")
+    if esc is not None:
+        esc._emitir_seguro()
+    return f"Geometría aplicada: {pr.get('label', preset_id)}"
+
+
+def recarga_segura_perfil(user_dir):
+    """Cierra Writer limpiamente si NO hay documentos modificados sin guardar y relanza
+    via ui_guard.py esperar-y-relanzar para aplicar Ribbon/cromo sin pérdida de datos."""
+    try:
+        desk = _servicio("com.sun.star.frame.Desktop")
+        enum = desk.getComponents().createEnumeration()
+        modificados = []
+        reabrir = []
+        while enum.hasMoreElements():
+            comp = enum.nextElement()
+            try:
+                if hasattr(comp, "isModified") and comp.isModified():
+                    modificados.append(str(getattr(comp, "Title", "") or "Sin título"))
+                url = comp.getURL() if hasattr(comp, "getURL") else ""
+                if url and url.startswith("file:"):
+                    reabrir.append(uno.fileUrlToSystemPath(url))
+            except Exception:
+                pass
+        if modificados:
+            return {
+                "ok": False,
+                "pendiente_reinicio": True,
+                "mensaje": "Guarda los cambios pendientes (%s) y reabre Writer para aplicar el cambio visual." % ", ".join(modificados),
+            }
+        py = _python_gui() or sys.executable
+        ug_path = os.path.join(_dir_scripts_python(), "ui_guard.py")
+        if not os.path.exists(ug_path):
+            ug_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_guard.py")
+        args = [py, ug_path, "esperar-y-relanzar", "--pid", str(os.getpid()), "--perfil", user_dir]
+        if reabrir:
+            args += ["--reabrir"] + reabrir
+        detener_contador()
+        subprocess.Popen(args, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0), env=_env_sin_python_de_lo())
+        desk.terminate()
+        return {"ok": True, "recargando": True, "mensaje": "Recargando Writer de forma segura…"}
+    except Exception as e:
+        return {"ok": False, "mensaje": f"Error en recarga segura: {e}"}
+
+
+def cambiar_espacio_trabajo(doc=None, espacio="word", datos_dir=""):
+    d = _doc_activo(doc)
+    if espacio == "concentracion":
+        try:
+            prov = _servicio("com.sun.star.script.provider.MasterScriptProviderFactory").createScriptProvider("")
+            prov.getScript("vnd.sun.star.script:Escritura.Escritura.ModoConcentracion?language=Basic&location=application").invoke((), (), ())
+            return {"ok": True, "mensaje": "Modo concentración alternado."}
+        except Exception as e:
+            return {"ok": False, "mensaje": f"No se pudo alternar concentración: {e}"}
+    ug = _importar_modulo_local("ui_guard")
+    if ug is None:
+        return {"ok": False, "mensaje": "Falta ui_guard.py"}
+    udir = _user_dir_actual()
+    ws = ug.cargar_estado_workspace(udir)
+    ws["workspace"] = espacio
+    ug.escribir_estado_workspace(udir, ws)
+    return recarga_segura_perfil(udir)
+
+
+def cambiar_tema_powerhouse(doc=None, tema_id="word_gris_oscuro", datos_dir=""):
+    ug = _importar_modulo_local("ui_guard")
+    et = _importar_modulo_local("estudio_temas")
+    if ug is None or et is None:
+        return {"ok": False, "mensaje": "Faltan módulos de tema."}
+    udir = _user_dir_actual()
+    ws = ug.cargar_estado_workspace(udir)
+    actual_obj = et.resolver_tema(ws.get("theme", "word_gris_oscuro"))
+    nuevo_obj = et.resolver_tema(tema_id)
+    ws["theme"] = tema_id
+    ug.escribir_estado_workspace(udir, ws)
+
+    mismo_cromo = int(actual_obj.get("application_appearance", 2)) == int(nuevo_obj.get("application_appearance", 2))
+    # Aplicar esquema en configuración UNO en vivo
+    try:
+        cs_set = _servicio("com.sun.star.configuration.ConfigurationProvider").createInstanceWithArguments(
+            "com.sun.star.configuration.ConfigurationUpdateAccess",
+            (_pv("nodepath", "/org.openoffice.Office.UI/ColorScheme/ColorSchemes"),),
+        )
+        sch_name = nuevo_obj.get("scheme_name", "AQUARIUS")
+        if not cs_set.hasByName(sch_name):
+            nuevo_nodo = cs_set.createInstance()
+            cs_set.insertByName(sch_name, nuevo_nodo)
+        nodo = cs_set.getByName(sch_name)
+        for k, hx in (nuevo_obj.get("palette") or {}).items():
+            try:
+                if nodo.hasByName(k):
+                    nodo.getByName(k).setPropertyValue("Color", int(str(hx).lstrip("#"), 16))
+            except Exception:
+                pass
+        for k, vb in (nuevo_obj.get("visibles") or {}).items():
+            try:
+                if nodo.hasByName(k):
+                    nodo.getByName(k).setPropertyValue("IsVisible", bool(vb))
+            except Exception:
+                pass
+        cs_set.commitChanges()
+
+        cs_cur = _servicio("com.sun.star.configuration.ConfigurationProvider").createInstanceWithArguments(
+            "com.sun.star.configuration.ConfigurationUpdateAccess",
+            (_pv("nodepath", "/org.openoffice.Office.UI/ColorScheme"),),
+        )
+        cs_cur.setPropertyValue("CurrentColorScheme", sch_name)
+        cs_cur.commitChanges()
+
+        misc = _servicio("com.sun.star.configuration.ConfigurationProvider").createInstanceWithArguments(
+            "com.sun.star.configuration.ConfigurationUpdateAccess",
+            (_pv("nodepath", "/org.openoffice.Office.Common/Misc"),),
+        )
+        misc.setPropertyValue("SymbolStyle", nuevo_obj.get("symbol_style", "colibre_dark_svg"))
+        misc.commitChanges()
+    except Exception:
+        pass
+
+    esc = _CONTADOR_ESTADO.get("listener")
+    if esc is not None:
+        esc._emitir_seguro()
+
+    if mismo_cromo:
+        try:
+            doc_osc = int(et.es_color_oscuro((nuevo_obj.get("palette") or {}).get("DocColor", "#FFFFFF"))) == 1
+            adaptar_estilos_abiertos_a_tema(bool(doc_osc))
+        except Exception:
+            pass
+        return {"ok": True, "vivo": True, "mensaje": f"Tema aplicado en vivo: {nuevo_obj.get('label', tema_id)}"}
+    return recarga_segura_perfil(udir)
+
+
+def _aplicar_preferencias_vivo(doc, prefs):
+    d = _doc_activo(doc)
+    ug = _importar_modulo_local("ui_guard")
+    udir = _user_dir_actual()
+    if ug and udir:
+        ws = ug.cargar_estado_workspace(udir)
+        for k in ("show_rulers", "show_statusbar", "show_hud", "session_goal_words", "dialogue_style", "page_preset"):
+            if k in prefs:
+                ws[k] = prefs[k]
+        ug.escribir_estado_workspace(udir, ws)
+    if d is not None:
+        try:
+            ctrl = d.getCurrentController()
+            if "show_rulers" in prefs:
+                ctrl.getViewSettings().ShowRulers = bool(prefs["show_rulers"])
+            if "show_statusbar" in prefs:
+                lm = ctrl.getFrame().LayoutManager
+                if prefs["show_statusbar"]:
+                    lm.createElement("private:resource/statusbar/statusbar")
+                    lm.showElement("private:resource/statusbar/statusbar")
+                else:
+                    lm.hideElement("private:resource/statusbar/statusbar")
+        except Exception:
+            pass
+    esc = _CONTADOR_ESTADO.get("listener")
+    if esc is not None:
+        esc._emitir_seguro()
+    return "Preferencias actualizadas."
+
+
+class _CallbackUNO(*_CALLBACK_BASES):
+    def __init__(self, fn):
+        self.fn = fn
+
+    def notify(self, data):
+        try:
+            self.fn()
+        except Exception:
+            pass
+
+
+class _PuenteComandos:
+    """Vigila aquarius-cmd.json y despacha comandos al hilo principal de Writer vía AsyncCallback."""
+
+    def __init__(self, ruta_cmd, ruta_resp):
+        self.ruta_cmd = ruta_cmd
+        self.ruta_resp = ruta_resp
+        self._stop = _threading_contador.Event()
+        self._hilo = None
+        self._ultimo_nonce = None
+
+    def iniciar(self):
+        if self._hilo is not None:
+            return
+        self._hilo = _threading_contador.Thread(target=self._bucle, daemon=True)
+        self._hilo.start()
+
+    def detener(self):
+        self._stop.set()
+
+    def _bucle(self):
+        while not self._stop.is_set():
+            try:
+                if self.ruta_cmd and os.path.exists(self.ruta_cmd):
+                    with open(self.ruta_cmd, encoding="utf-8") as f:
+                        cmd = json.load(f)
+                    nonce = str(cmd.get("nonce") or "")
+                    if nonce and nonce != self._ultimo_nonce:
+                        self._ultimo_nonce = nonce
+                        try:
+                            os.remove(self.ruta_cmd)
+                        except Exception:
+                            pass
+                        self._despachar(cmd)
+            except Exception:
+                pass
+            self._stop.wait(0.15)
+
+    def _despachar(self, cmd):
+        def _ejecutar():
+            res = self._procesar_cmd(cmd)
+            try:
+                hp = _importar_modulo_local("herramientas_prosa")
+                if hp and self.ruta_resp:
+                    hp._atomico_escribir_json(self.ruta_resp, res)
+            except Exception:
+                pass
+
+        try:
+            ac = _servicio("com.sun.star.awt.AsyncCallback")
+            ac.addCallback(_CallbackUNO(_ejecutar), None)
+        except Exception:
+            _ejecutar()
+
+    def _procesar_cmd(self, cmd):
+        accion = str(cmd.get("accion") or "")
+        doc = _doc_activo()
+        ddir = os.path.dirname(os.path.abspath(self.ruta_cmd)) if self.ruta_cmd else _datos_dir_actual()
+        try:
+            if accion == "cambiar_espacio":
+                r = cambiar_espacio_trabajo(doc, cmd.get("espacio", "word"), ddir)
+                return r if isinstance(r, dict) else {"ok": True, "mensaje": str(r)}
+            if accion == "cambiar_tema":
+                r = cambiar_tema_powerhouse(doc, cmd.get("tema_id", "word_gris_oscuro"), ddir)
+                return r if isinstance(r, dict) else {"ok": True, "mensaje": str(r)}
+            if accion == "abrir_estudio_visual":
+                msg = abrir_estudio_visual(doc, ddir)
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "abrir_auditor_prosa":
+                msg = abrir_auditor_prosa(doc, ddir)
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "reanalizar_prosa":
+                ruta_d = cmd.get("ruta_datos") or os.path.join(ddir, "auditor-datos.json")
+                r = _analizar_para_auditor_json(doc, ruta_d)
+                return {"ok": not isinstance(r, str), "mensaje": r if isinstance(r, str) else "Análisis actualizado."}
+            if accion == "ir_a_hallazgo":
+                msg = ir_a_hallazgo_doc(doc, cmd.get("parrafo", 0), cmd.get("inicio", 0), cmd.get("fin", 0))
+                return {"ok": msg == "OK", "mensaje": msg}
+            if accion == "pulir_dialogos":
+                msg = pulir_dialogos_doc(doc, cmd.get("estilo", ""))
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "restablecer_tinta":
+                msg = restablecer_tinta_automatica(doc)
+                return {"ok": True, "mensaje": msg}
+            if accion == "leer_en_voz_toggle":
+                msg = leer_en_voz_toggle(doc)
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "sprint_toggle":
+                prov = _servicio("com.sun.star.script.provider.MasterScriptProviderFactory").createScriptProvider("")
+                prov.getScript("vnd.sun.star.script:Escritura.Escritura.SprintDeEscritura?language=Basic&location=application").invoke((), (), ())
+                return {"ok": True, "mensaje": "Sprint alternado."}
+            if accion == "guardar_snapshot":
+                msg = guardar_snapshot_doc(doc, ddir, nota=cmd.get("nota", ""), abrir_diff=bool(cmd.get("abrir_diff", True)))
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "exportar_limpio":
+                msg = exportar_editorial_doc(doc, formato=cmd.get("formato", "ao3_html"))
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "aplicar_geometria_pagina":
+                msg = aplicar_geometria_pagina(doc, cmd.get("preset_id", "manuscrito_editorial"))
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "aplicar_preferencias":
+                msg = _aplicar_preferencias_vivo(doc, cmd)
+                return {"ok": True, "mensaje": msg}
+            if accion == "aplicar_estudio":
+                est = cmd.get("estado") or {}
+                udir = _user_dir_actual()
+                ug = _importar_modulo_local("ui_guard")
+                if ug and udir:
+                    prev = ug.cargar_estado_workspace(udir)
+                    ug.escribir_estado_workspace(udir, est)
+                    _aplicar_preferencias_vivo(doc, est)
+                    if est.get("workspace") != prev.get("workspace"):
+                        return recarga_segura_perfil(udir)
+                    if est.get("theme") != prev.get("theme"):
+                        return cambiar_tema_powerhouse(doc, est.get("theme"), ddir)
+                return {"ok": True, "mensaje": "Estudio aplicado."}
+            return {"ok": False, "mensaje": f"Acción desconocida: {accion}"}
+        except Exception as e:
+            return {"ok": False, "mensaje": f"Error en {accion}: {e}"}
 
 
 g_exportedScripts = (
@@ -3596,4 +4594,15 @@ g_exportedScripts = (
     iniciar_contador,
     detener_contador,
     contador_activo,
+    abrir_paleta_comandos,
+    abrir_estudio_visual,
+    abrir_auditor_prosa,
+    ir_a_hallazgo_doc,
+    pulir_dialogos_doc,
+    leer_en_voz_toggle,
+    guardar_snapshot_doc,
+    exportar_editorial_doc,
+    aplicar_geometria_pagina,
+    cambiar_espacio_trabajo,
+    cambiar_tema_powerhouse,
 )

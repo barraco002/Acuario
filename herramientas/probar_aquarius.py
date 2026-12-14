@@ -153,11 +153,25 @@ def main():
         ):
             res("OMITIDO", tid_o, desc_o)
     else:
-        # AQ07 clon: XCU esquema unico AQUARIUS + plantilla por defecto
+        # AQ07 perfil: XCU esquema activo segun aquarius_workspace.json + nodo AQUARIUS preservado + plantilla por defecto
         try:
+            esperado_cur = "AQUARIUS"
+            ws_json = os.path.join(user, "config", "aquarius_workspace.json")
+            if os.path.exists(ws_json):
+                try:
+                    ws = json.load(open(ws_json, encoding="utf-8"))
+                    tid = ws.get("theme") or tema.get("default_theme") or ""
+                    for bucket in ("palettes", "rescued_schemes", "custom_presets"):
+                        tb = (tema.get(bucket) or {}).get(tid)
+                        if isinstance(tb, dict) and tb.get("scheme_name"):
+                            esperado_cur = tb["scheme_name"]
+                            break
+                except Exception:
+                    pass
             xcu = open(os.path.join(user, "registrymodifications.xcu"), encoding="utf-8", errors="replace").read()
             # solo el item ColorSchemes (LO tambien crea un nodo AQUARIUS en "Mis plantillas")
             nodos = len(re.findall(r'ColorSchemes"><node oor:name="AQUARIUS"', xcu))
+            nodo_activo = bool(re.search(r'ColorSchemes"><node oor:name="%s"' % re.escape(esperado_cur), xcu))
             mcur = re.findall(r'CurrentColorScheme[^>]*><value>([^<]+)</value>', xcu)
             mdoc = re.search(r'ColorSchemes"><node oor:name="AQUARIUS"[^>]*>(.*?)</node>\s*</item>', xcu, re.S)
             bloque = mdoc.group(1) if mdoc else ""
@@ -169,11 +183,11 @@ def main():
             mplan = re.findall(r'ooSetupFactoryTemplateFile[^>]*><value>([^<]+)</value>', xcu)
             plan_ok = bool(mplan) and mplan[-1].endswith("AQUARIUS.ott")
             ruta_plan = os.path.join(user, "template", "AQUARIUS.ott")
-            ok(mcur and mcur[-1] == "AQUARIUS" and nodos == 1 and docdec == dec("#0D141B") and plan_ok and os.path.exists(ruta_plan),
-               "AQ07", "clon: CurrentColorScheme=AQUARIUS, un solo nodo, DocColor decimal correcto, plantilla por defecto existe",
-               "cur=%r nodos=%d docdec=%r plan=%r existe=%s" % (mcur[-1:] , nodos, docdec, mplan[-1:] , os.path.exists(ruta_plan)))
+            ok(mcur and mcur[-1] == esperado_cur and nodos == 1 and nodo_activo and docdec == dec("#0D141B") and plan_ok and os.path.exists(ruta_plan),
+               "AQ07", "perfil: CurrentColorScheme=%s, nodo AQUARIUS unico (%d), DocColor=#0D141B, plantilla por defecto existe" % (esperado_cur, nodos),
+               "cur=%r esperado=%r nodos=%d nodo_activo=%s docdec=%r plan=%r existe=%s" % (mcur[-1:], esperado_cur, nodos, nodo_activo, docdec, mplan[-1:], os.path.exists(ruta_plan)))
         except Exception as e:
-            ok(False, "AQ07", "clon XCU AQUARIUS", e)
+            ok(False, "AQ07", "perfil XCU AQUARIUS", e)
 
         # AQ08 estilos de la plantilla AQUARIUS.ott presentes en el .ott del clon
         try:
