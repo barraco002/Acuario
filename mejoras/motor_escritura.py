@@ -1338,11 +1338,18 @@ def normalizar_tipografia_doc(doc):
     estilos_codigo = {"Preformatted Text", "Texto preformateado", "Source Text"}
 
     um = None
-    try:
-        um = doc.getUndoManager()
-        um.enterUndoContext("Normalizar diálogos y tipografía RAE")
-    except Exception:
-        um = None
+    undo_abierto = False
+
+    def _asegurar_undo():
+        nonlocal um, undo_abierto
+        if undo_abierto:
+            return
+        try:
+            um = doc.getUndoManager()
+            um.enterUndoContext("Normalizar diálogos y tipografía RAE")
+            undo_abierto = True
+        except Exception:
+            um = None
 
     fuentes_mono = {"Consolas", "Courier New", "Courier", "DejaVu Sans Mono",
                     "Liberation Mono", "Lucida Console", "Cascadia Code", "Cascadia Mono"}
@@ -1369,6 +1376,7 @@ def normalizar_tipografia_doc(doc):
                 continue
             nuevo, c = normalizar_texto_parrafo(viejo)
             if nuevo != viejo:
+                _asegurar_undo()
                 if _aplicar_diff_quirurgico_parrafo(p, viejo, nuevo):
                     parrafos_cambiados += 1
                     for k, v in c.items():
@@ -1397,7 +1405,7 @@ def normalizar_tipografia_doc(doc):
         except Exception:
             pass
     finally:
-        if um is not None:
+        if undo_abierto and um is not None:
             try:
                 um.leaveUndoContext()
             except Exception:
@@ -2605,11 +2613,33 @@ def restablecer_tinta_automatica(doc):
         except Exception:
             return "DIRECT" in str(st)
 
+    undo = None
+    undo_abierto = False
+
+    def _asegurar_undo():
+        nonlocal undo, undo_abierto
+        if undo_abierto:
+            return
+        try:
+            undo = doc.getUndoManager()
+        except Exception:
+            try:
+                undo = doc.UndoManager
+            except Exception:
+                undo = None
+        if undo is not None:
+            try:
+                undo.enterUndoContext("Restablecer tinta automática")
+                undo_abierto = True
+            except Exception:
+                undo = None
+
     def _limpiar(obj, solo_color=False):
         n = 0
         for prop in ("CharColor", "CharColorTheme", "CharColorTintOrShade"):
             if _tiene(obj, prop) and _directo(obj, prop):
                 try:
+                    _asegurar_undo()
                     obj.setPropertyToDefault(prop)
                     n += 1
                 except Exception:
@@ -2617,6 +2647,7 @@ def restablecer_tinta_automatica(doc):
         if not solo_color and _tiene(obj, "CharBackColor") and _directo(obj, "CharBackColor"):
             try:
                 if obj.CharBackColor != -1:
+                    _asegurar_undo()
                     obj.setPropertyToDefault("CharBackColor")
                     n += 1
             except Exception:
@@ -2650,19 +2681,6 @@ def restablecer_tinta_automatica(doc):
                 if _limpiar(tramo) > 0:
                     porcionadas += 1
 
-    undo = None
-    try:
-        undo = doc.getUndoManager()
-    except Exception:
-        try:
-            undo = doc.UndoManager
-        except Exception:
-            undo = None
-    if undo is not None:
-        try:
-            undo.enterUndoContext("Restablecer tinta automática")
-        except Exception:
-            undo = None
     try:
         # Estilos de párrafo SOLO si su CharColor explícito es tinta invisible (negro casi puro,
         # p. ej. 0 traido de fuera): de vuelta a Automático. Los colores del tema (ambar, verdes
@@ -2714,7 +2732,7 @@ def restablecer_tinta_automatica(doc):
         except Exception:
             pass
     finally:
-        if undo is not None:
+        if undo_abierto and undo is not None:
             try:
                 undo.leaveUndoContext()
             except Exception:
@@ -3323,6 +3341,14 @@ class _EscuchaContador(*_CONTADOR_BASES):
             return
         total_pal = int(self.doc.WordCount)
         total_car = int(self.doc.CharacterCount)
+        if total_pal == 0 and total_car == 0:
+            try:
+                _txt_fb = self.doc.Text.getString()
+                if _txt_fb:
+                    total_car = len(_txt_fb)
+                    total_pal = len(_RE_PALABRA.findall(_txt_fb))
+            except Exception:
+                pass
         paginas = 0
         try:
             if self.ctrl is not None:
@@ -3504,6 +3530,14 @@ def iniciar_contador(doc, ruta_json, ruta_metrica, lanzar=True, ruta_log=None):
             except Exception as e:
                 detener_contador()
                 return "Error al abrir la píldora flotante: %s" % e
+            # ConcentracionEn oculta la barra de estado justo despues de iniciar_contador:
+            # reemitir brevemente para actualizar statusbar=False y asentar el margen inferior.
+            try:
+                _t_post = _threading_contador.Timer(0.6, esc._emitir_seguro)
+                _t_post.daemon = True
+                _t_post.start()
+            except Exception:
+                pass
         return "OK"
     except Exception as e:
         if esc is not None:

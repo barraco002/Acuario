@@ -357,6 +357,53 @@ def buscar_writer(pid, rect_ref):
     return elegir_writer(_candidatos_writer(pid), pid, rect_ref)
 
 
+def _hex_a_colorref(hexcol):
+    h = (hexcol or "").lstrip("#")
+    if len(h) != 6:
+        return None
+    try:
+        r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    except ValueError:
+        return None
+    return (b << 16) | (g << 8) | r
+
+
+def _aplicar_estetica_dwm(hwnd, hex_borde, _dwm=None):
+    """Aplica esquinas redondeadas sutiles y color de borde Win11 (DWM).
+    Degrada de forma silenciosa en Windows 10 (atributos 33/34 devuelven E_INVALIDARG
+    sin escribir en log ni lanzar excepciones)."""
+    if not hwnd:
+        return
+    try:
+        dwm = _dwm if _dwm is not None else ctypes.windll.dwmapi
+    except Exception:
+        return
+    try:
+        # DWMWA_WINDOW_CORNER_PREFERENCE = 33; DWMWCP_ROUNDSMALL = 3 (esquinas sutiles 4px)
+        pref = ctypes.c_int(3)
+        dwm.DwmSetWindowAttribute(
+            wintypes.HWND(hwnd),
+            wintypes.DWORD(33),
+            ctypes.byref(pref),
+            wintypes.DWORD(ctypes.sizeof(pref)),
+        )
+    except Exception:
+        pass
+    cref = _hex_a_colorref(hex_borde)
+    if cref is not None:
+        try:
+            # DWMWA_BORDER_COLOR = 34
+            bcol = ctypes.c_uint32(cref)
+            dwm.DwmSetWindowAttribute(
+                wintypes.HWND(hwnd),
+                wintypes.DWORD(34),
+                ctypes.byref(bcol),
+                wintypes.DWORD(ctypes.sizeof(bcol)),
+            )
+        except Exception:
+            pass
+
+
 def aplicar_noactivate(hwnd):
     # Ojo 64-bit: sin restype c_ssize_t, ctypes trunca el LONG_PTR y el estilo queda mal.
     user32.GetWindowLongPtrW.restype = ctypes.c_ssize_t
@@ -411,7 +458,7 @@ class Pildora:
         except Exception:
             pass
         try:
-            root.attributes("-alpha", 0.93)
+            root.attributes("-alpha", 0.94)
         except Exception:
             pass
         try:
@@ -431,7 +478,7 @@ class Pildora:
         self.fila_sprint = tk.Label(self.menu, text="", fg=ov["sprint"], bg=ov["fondo"],
                                     font=("Segoe UI", 10), anchor="w", padx=12, pady=3)
         self.etiqueta = tk.Label(self.cont, text="…", fg=ov["texto"], bg=ov["fondo"],
-                                 font=("Segoe UI", 10), padx=10, pady=4, cursor="hand2")
+                                 font=("Segoe UI", 10), padx=12, pady=5, cursor="hand2")
         self.etiqueta.pack(side="bottom")
         # Bind unico en la raiz (los bindtags de cada widget incluyen al toplevel):
         # clic en etiqueta/marco alterna; clic en una fila solo elige (guarda por widget).
@@ -464,7 +511,7 @@ class Pildora:
         w = self.root.winfo_reqwidth()
         h = self.root.winfo_reqheight()
         eleva = 24 if (self.datos or {}).get("statusbar") else 0
-        self.root.geometry("%dx%d+%d+%d" % (w, h, rc[0] + 16, rc[3] - 16 - eleva - h))
+        self.root.geometry("%dx%d+%d+%d" % (w, h, rc[0] + 18, rc[3] - 18 - eleva - h))
 
     def _hwnd_raiz(self):
         """HWND top-level real de la raiz Tk (el ancestro sin padre). F3.4 fix round 1: winfo_id()
@@ -500,6 +547,7 @@ class Pildora:
             except Exception:
                 self._subclase = None
                 self._subclase_hwnd = h_raiz
+        _aplicar_estetica_dwm(h_raiz, COLORES_OVERLAY["borde"])
         # SIN propietario (GWLP_HWNDPARENT) a proposito: con dueno Writer, Windows entrega
         # el clic a la activacion del dueno y la pildora nunca recibe el Button-1 (verificado).
         # El atributo topmost ya la mantiene sobre Writer sin necesidad de dueno.

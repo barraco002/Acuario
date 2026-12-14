@@ -671,6 +671,166 @@ def main():
     except Exception as _e31:
         res(False, "O31", "nota de la boveda con bloqueo", repr(_e31)[:200])
 
+    # O32: fallback WordCount=0 / CharacterCount=0 desde doc.Text.getString()
+    try:
+        import json as _json_mod32
+        import shutil as _shutil32
+        import motor_escritura as _motor32
+        _dir32 = tempfile.mkdtemp(prefix="o32-")
+        _json32 = os.path.join(_dir32, "contador.json")
+        _met32 = os.path.join(_dir32, "metrica.txt")
+        with open(_met32, "w", encoding="utf-8") as _f:
+            _f.write("palabras")
+
+        class _TextoFake32:
+            def getString(self):
+                return "Hola mundo cruel"
+
+        class _DocFake32:
+            WordCount = 0
+            CharacterCount = 0
+            Text = _TextoFake32()
+
+            def getCurrentController(self):
+                return None
+
+        _esc32 = _motor32._EscuchaContador(_DocFake32(), _json32, _met32)
+        _esc32._emitir()
+        with open(_json32, encoding="utf-8") as _f:
+            _d32 = _json_mod32.load(_f)
+        _shutil32.rmtree(_dir32, ignore_errors=True)
+        res(_d32.get("palabras") == 3 and _d32.get("caracteres") == 16, "O32",
+            "WordCount/CharacterCount en 0 usa fallback desde doc.Text",
+            "datos=%r" % _d32)
+    except Exception as _e32:
+        res(False, "O32", "WordCount=0 fallback", repr(_e32)[:200])
+
+    # O33: estetica DWM (COLORREF + degradacion silenciosa en Windows 10 sin log)
+    try:
+        import shutil as _shutil33
+        _cref33 = ov._hex_a_colorref("#2E5361")
+        ov._aplicar_estetica_dwm(0, "#2E5361")
+        _dir33 = tempfile.mkdtemp(prefix="o33-")
+        _log33 = os.path.join(_dir33, "dwm.log")
+        _orig_log33 = ov.LOG_RUTA
+        ov.LOG_RUTA = _log33
+        try:
+            _atrs33 = []
+
+            class _DwmWin10:
+                def DwmSetWindowAttribute(self, _h, attr, _pv, _cb):
+                    _atrs33.append(getattr(attr, "value", attr))
+                    return 0x80070057  # E_INVALIDARG en Windows 10
+
+            class _DwmRoto:
+                def DwmSetWindowAttribute(self, *_a):
+                    raise OSError("dwmapi no disponible")
+
+            ov._aplicar_estetica_dwm(12345, "#2E5361", _dwm=_DwmWin10())
+            ov._aplicar_estetica_dwm(12345, "#2E5361", _dwm=_DwmRoto())
+            _sin_log33 = (not os.path.exists(_log33)) or os.path.getsize(_log33) == 0
+        finally:
+            ov.LOG_RUTA = _orig_log33
+            _shutil33.rmtree(_dir33, ignore_errors=True)
+        res(_cref33 == 0x0061532E and _atrs33 == [33, 34] and _sin_log33, "O33",
+            "_hex_a_colorref y _aplicar_estetica_dwm degradan en silencio en Win10 sin escribir log",
+            "cref=0x%08X atrs=%r sin_log=%r" % (_cref33 or 0, _atrs33, _sin_log33))
+    except Exception as _e33:
+        res(False, "O33", "estetica DWM overlay", repr(_e33)[:200])
+
+    # O34: normalizar_tipografia_doc abre UndoContext solo si hay cambios reales
+    try:
+        import motor_escritura as _motor34
+
+        class _UndoFake34:
+            def __init__(self):
+                self.enter = 0
+                self.leave = 0
+
+            def enterUndoContext(self, _t):
+                self.enter += 1
+
+            def leaveUndoContext(self):
+                self.leave += 1
+
+        class _ParrafoFake34:
+            def __init__(self, txt):
+                self._txt = txt
+                self.ParaStyleName = "Text body"
+                self.CharFontName = "Segoe UI"
+
+            def supportsService(self, s):
+                return s == "com.sun.star.text.Paragraph"
+
+            def getString(self):
+                return self._txt
+
+            def setString(self, nuevo):
+                self._txt = nuevo
+
+            def getText(self):
+                return self
+
+            def createTextCursorByRange(self, _r):
+                class _Cur:
+                    def goRight(self, *_a):
+                        pass
+
+                    def setString(self, _s):
+                        pass
+
+                return _Cur()
+
+            def getStart(self):
+                return 0
+
+        class _EnumFake34:
+            def __init__(self, items):
+                self._items = list(items)
+                self._i = 0
+
+            def hasMoreElements(self):
+                return self._i < len(self._items)
+
+            def nextElement(self):
+                el = self._items[self._i]
+                self._i += 1
+                return el
+
+        class _TextFake34:
+            def __init__(self, txt):
+                self._p = _ParrafoFake34(txt)
+
+            def createEnumeration(self):
+                return _EnumFake34([self._p])
+
+        class _DocFake34:
+            def __init__(self, txt):
+                self.Text = _TextFake34(txt)
+                self._um = _UndoFake34()
+
+            def getUndoManager(self):
+                return self._um
+
+            def getTextTables(self):
+                return type("_T", (), {"getCount": lambda s: 0})()
+
+            def getFootnotes(self):
+                return type("_F", (), {"getCount": lambda s: 0})()
+
+        _d_limpio = _DocFake34("Texto limpio sin cambios.")
+        _motor34.normalizar_tipografia_doc(_d_limpio)
+        _d_sucio = _DocFake34("- Hola mundo  cruel.")
+        _motor34.normalizar_tipografia_doc(_d_sucio)
+        ok34 = (_d_limpio._um.enter == 0 and _d_limpio._um.leave == 0
+                and _d_sucio._um.enter == 1 and _d_sucio._um.leave == 1)
+        res(ok34, "O34",
+            "normalizar_tipografia_doc: UndoContext perezoso (0/0 sin cambios, 1/1 con cambios)",
+            "limpio=%d/%d sucio=%d/%d" % (_d_limpio._um.enter, _d_limpio._um.leave,
+                                          _d_sucio._um.enter, _d_sucio._um.leave))
+    except Exception as _e34:
+        res(False, "O34", "UndoContext perezoso en normalizar_tipografia_doc", repr(_e34)[:200])
+
     # O13: matriz visible (guardada por idle; nunca roba el foco)
     if a.visible:
         idle = libre_idle_segundos()

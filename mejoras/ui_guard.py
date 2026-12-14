@@ -170,55 +170,70 @@ def _valor_efectivo(root, man):
     Efectivo = ultimo valor en orden de documento en cualquiera de las formas que
     LibreOffice escribe (item hoja, nodo States con replace, hojas WindowStateType)."""
     filas = []
-    items = _items(root)
+    por_path = {}
+    for idx, it in enumerate(_items(root)):
+        por_path.setdefault(it.get(q(NS_OOR, "path")), []).append((idx, it))
+
     for e in man.get("xcu_leaf", []):
         actual = None
-        for it in items:
-            if it.get(q(NS_OOR, "path")) == e["path"]:
-                for nm, val in _props_de(it):
-                    if nm == e["name"]:
-                        actual = val
+        for _idx, it in por_path.get(e["path"], ()):
+            for nm, val in _props_de(it):
+                if nm == e["name"]:
+                    actual = val
         filas.append(("%s %s" % (e["path"].rsplit("/", 1)[-1], e["name"]), actual, e["value"]))
+
     sch = man.get("xcu_scheme") or {}
+    sch_items = por_path.get(sch.get("path"), ())
+    # Pre-indexar hijos del nodo de esquema en orden de documento
+    sch_props = {}
+    for _idx, it in sch_items:
+        for nodo in it:
+            if _loc(nodo) == "node" and nodo.get(q(NS_OOR, "name")) == sch.get("node"):
+                for hijo in nodo:
+                    if _loc(hijo) == "node":
+                        h_name = hijo.get(q(NS_OOR, "name"))
+                        for nm, val in _props_de(hijo):
+                            sch_props[(h_name, nm)] = val
     for h in sch.get("hijos", []):
-        actual = None
-        for it in items:
-            if it.get(q(NS_OOR, "path")) == sch["path"]:
-                for nodo in it:
-                    if _loc(nodo) == "node" and nodo.get(q(NS_OOR, "name")) == sch["node"]:
-                        for hijo in nodo:
-                            if _loc(hijo) == "node" and hijo.get(q(NS_OOR, "name")) == h["node"]:
-                                for nm, val in _props_de(hijo):
-                                    if nm == h["prop"]:
-                                        actual = val
+        actual = sch_props.get((h["node"], h["prop"]))
         filas.append(("ColorScheme[%s] %s.%s" % (sch.get("node"), h["node"], h["prop"]), actual, h["value"]))
-    states_path = man.get("states_path")
+
+    states_path = man.get("states_path") or ""
+    states_items = por_path.get(states_path, ())
+    states_pref = states_path + "/" if states_path else ""
+    states_leaf = [
+        (p, idx, it)
+        for p, lst in por_path.items()
+        if states_pref and p and p.startswith(states_pref)
+        for idx, it in lst
+    ]
     for s in man.get("xcu_states", []):
         res = s["resource"]
+        sufijo = "WindowStateType['%s']" % res
+        eventos = []
+        for idx, it in states_items:
+            for nodo in it:
+                if _loc(nodo) == "node" and nodo.get(q(NS_OOR, "name")) == res:
+                    eventos.append((idx, nodo))
+        for p, idx, it in states_leaf:
+            if p.endswith(sufijo):
+                eventos.append((idx, it))
+        eventos.sort(key=lambda par: par[0])
+        ultimos = {}
+        for _idx, el in eventos:
+            for nm, val in _props_de(el):
+                ultimos[nm] = val
         for prop, esperado in s["props"].items():
-            actual = None
-            sufijo = "WindowStateType['%s']" % res
-            for it in items:
-                path = it.get(q(NS_OOR, "path")) or ""
-                if path == states_path:
-                    for nodo in it:
-                        if _loc(nodo) == "node" and nodo.get(q(NS_OOR, "name")) == res:
-                            for nm, val in _props_de(nodo):
-                                if nm == prop:
-                                    actual = val
-                elif path.startswith(states_path + "/") and path.endswith(sufijo):
-                    for nm, val in _props_de(it):
-                        if nm == prop:
-                            actual = val
+            actual = ultimos.get(prop)
             filas.append(("WindowState %s %s" % (res.rsplit("/", 1)[-1], prop), actual, esperado))
+
     tok = man.get("xcu_data_token") or {}
     if tok.get("path"):
         actual = None
-        for it in items:
-            if it.get(q(NS_OOR, "path")) == tok["path"]:
-                for nm, val in _props_de(it):
-                    if nm == tok["name"]:
-                        actual = val
+        for _idx, it in por_path.get(tok["path"], ()):
+            for nm, val in _props_de(it):
+                if nm == tok["name"]:
+                    actual = val
         prefijo = tok["prefijo_ok"]
         actual_tok = actual[:len(prefijo)] if actual else None
         filas.append(("Views swriter/10336 Data token (H=oculto)", actual_tok, prefijo))

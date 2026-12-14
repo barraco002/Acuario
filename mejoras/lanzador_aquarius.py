@@ -44,6 +44,60 @@ FRASE_CALIENTE = "soffice ya abierto/indeterminado: sin reparar"
 
 # ------------------------------------------------------------------ frontera OS
 
+def _detectar_soffice_win32():
+    """Deteccion rapida de soffice.bin via Win32 CreateToolhelp32Snapshot (sin subproceso).
+    Devuelve 'abierto', 'cerrado' o None si la API no esta disponible o falla."""
+    if os.name != "nt":
+        return None
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        class PROCESSENTRY32W(ctypes.Structure):
+            _fields_ = [
+                ("dwSize", wintypes.DWORD),
+                ("cntUsage", wintypes.DWORD),
+                ("th32ProcessID", wintypes.DWORD),
+                ("th32DefaultHeapID", ctypes.c_size_t),
+                ("th32ModuleID", wintypes.DWORD),
+                ("cntThreads", wintypes.DWORD),
+                ("th32ParentProcessID", wintypes.DWORD),
+                ("pcPriClassBase", ctypes.c_long),
+                ("dwFlags", wintypes.DWORD),
+                ("szExeFile", ctypes.c_wchar * 260),
+            ]
+
+        k32 = ctypes.windll.kernel32
+        k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+        k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+        k32.Process32FirstW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        k32.Process32FirstW.restype = wintypes.BOOL
+        k32.Process32NextW.argtypes = [wintypes.HANDLE, ctypes.POINTER(PROCESSENTRY32W)]
+        k32.Process32NextW.restype = wintypes.BOOL
+        k32.CloseHandle.argtypes = [wintypes.HANDLE]
+        k32.CloseHandle.restype = wintypes.BOOL
+
+        snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
+        invalid = ctypes.c_void_p(-1).value
+        if not snap or snap == invalid:
+            return None
+        try:
+            pe = PROCESSENTRY32W()
+            pe.dwSize = ctypes.sizeof(PROCESSENTRY32W)
+            if not k32.Process32FirstW(snap, ctypes.byref(pe)):
+                return None
+            while True:
+                if (pe.szExeFile or "").lower() == "soffice.bin":
+                    return "abierto"
+                if not k32.Process32NextW(snap, ctypes.byref(pe)):
+                    break
+            return "cerrado"
+        finally:
+            k32.CloseHandle(snap)
+    except Exception:
+        return None
+
+
 def _correr_tasklist(cmd):
     return subprocess.run(cmd, capture_output=True, text=True, errors="ignore", timeout=30)
 
@@ -51,7 +105,11 @@ def _correr_tasklist(cmd):
 def detectar_soffice(runner=None):
     """'abierto' si hay algun soffice.bin, 'cerrado' si no hay ninguno,
     'indeterminado' si la consulta falla (excepcion o exit != 0)."""
-    runner = runner or _correr_tasklist
+    if runner is None:
+        directo = _detectar_soffice_win32()
+        if directo in ("abierto", "cerrado"):
+            return directo
+        runner = _correr_tasklist
     try:
         r = runner(["tasklist", "/FI", "IMAGENAME eq soffice.bin"])
     except Exception:
@@ -165,7 +223,12 @@ def _lanzar_real(cmd, timeout=60):
     # nombrado para que el llamante lo registre (Lanzador._arrancar).
     args = linea_cmd_start(list(cmd)) if isinstance(cmd, (list, tuple)) else cmd
     try:
-        return subprocess.run(args, shell=False, timeout=timeout)
+        return subprocess.run(
+            args,
+            shell=False,
+            timeout=timeout,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
     except subprocess.TimeoutExpired as exc:
         raise RuntimeError("timeout de %ss esperando a cmd de arranque (el soffice "
                            "lanzado con start NO se mata): %s" % (timeout, exc)) from exc
