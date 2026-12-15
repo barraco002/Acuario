@@ -3282,6 +3282,7 @@ class _EscuchaContador(*_CONTADOR_BASES):
         self.ruta_metrica = ruta_metrica
         self.ultimo = 0.0
         self.cache_sin = (None, None)
+        self._cache_sin_ts = 0.0
         self._cerrado = False
         self._pal_inicio = None
         self._ultimo_pal = 0
@@ -3452,10 +3453,15 @@ class _EscuchaContador(*_CONTADOR_BASES):
         sel_sin = None
         if metrica == "sin_espacios":
             clave = (total_car, total_pal)
-            if self.cache_sin[0] != clave:
+            ahora_sin = time.time()
+            # En manuscritos largos (>50 KB) diferir el escaneo completo a >=5 s para no bloquear la edicion en vivo
+            en_enfriamiento = (total_car > 50000 and self.cache_sin[1] is not None
+                               and (ahora_sin - getattr(self, "_cache_sin_ts", 0.0)) < 5.0)
+            if self.cache_sin[0] != clave and not en_enfriamiento:
                 # split/join en C: ~4,5× más rápido que re.sub sobre una novela (650 KB: 6 ms vs 29 ms)
                 sin_esp = len("".join(self.doc.Text.getString().split()))
                 self.cache_sin = (clave, sin_esp)
+                self._cache_sin_ts = ahora_sin
             else:
                 sin_esp = self.cache_sin[1]
             sel_sin = len("".join(sel_txt.split())) if sel_txt else 0
@@ -3873,6 +3879,65 @@ def _analizar_para_auditor_json(doc, ruta_json_salida):
     res = hp.auditar_prosa_detallada(parrafos)
     res["documento"] = str(getattr(doc, "Title", "") or "Documento")
     hp._atomico_escribir_json(ruta_json_salida, res)
+    return res
+
+
+_ANALIZADOR_INC = None
+
+
+def _ventana_parrafos_cursor(doc, radio=2):
+    """Lee SOLO el párrafo del cursor actual y ±radio vecinos vía XParagraphCursor (O(1), sin leer el documento completo)."""
+    try:
+        ctrl = doc.getCurrentController()
+        vc = ctrl.getViewCursor()
+        txt = doc.Text
+        pcur = txt.createTextCursorByRange(vc.getStart())
+        pcur.gotoStartOfParagraph(False)
+        pcur.gotoEndOfParagraph(True)
+        actual = pcur.getString()
+
+        anteriores = []
+        c_prev = txt.createTextCursorByRange(vc.getStart())
+        c_prev.gotoStartOfParagraph(False)
+        for _ in range(max(0, int(radio))):
+            if not c_prev.gotoPreviousParagraph(False):
+                break
+            c_prev.gotoStartOfParagraph(False)
+            c_prev.gotoEndOfParagraph(True)
+            anteriores.append(c_prev.getString())
+        anteriores.reverse()
+
+        posteriores = []
+        c_next = txt.createTextCursorByRange(vc.getStart())
+        c_next.gotoStartOfParagraph(False)
+        for _ in range(max(0, int(radio))):
+            if not c_next.gotoNextParagraph(False):
+                break
+            c_next.gotoStartOfParagraph(False)
+            c_next.gotoEndOfParagraph(True)
+            posteriores.append(c_next.getString())
+
+        return anteriores + [actual] + posteriores, len(anteriores)
+    except Exception:
+        return [], 0
+
+
+def analizar_parrafo_incremental_doc(doc=None, radio_ventana=2, forzar=False):
+    """Análisis editorial incremental en vivo centrado en el párrafo activo (O(1) respecto al largo del documento)."""
+    global _ANALIZADOR_INC
+    d = _doc_activo(doc)
+    if d is None:
+        return {"ok": False, "error": "sin documento"}
+    hp = _importar_modulo_local("herramientas_prosa")
+    if hp is None:
+        return {"ok": False, "error": "falta herramientas_prosa.py"}
+    if _ANALIZADOR_INC is None:
+        _ANALIZADOR_INC = hp.AnalizadorIncrementalProsa(radio_ventana=radio_ventana)
+    ventana, idx_local = _ventana_parrafos_cursor(d, radio=radio_ventana)
+    if not ventana:
+        return {"ok": True, "hallazgos": [], "palabras_parrafo": 0}
+    res = _ANALIZADOR_INC.analizar_parrafo_activo(ventana, idx_local, forzar=forzar)
+    res["ok"] = True
     return res
 
 

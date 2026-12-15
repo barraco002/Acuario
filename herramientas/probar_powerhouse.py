@@ -295,6 +295,56 @@ def main():
     ok_ph11 = (r_vacio["ok"] is False and r_sim["ok"] is True and r_sim["simulado"] is True and tts.esta_activo() is False and r_det["activo"] is False)
     res(ok_ph11, "PH11", "ControladorTTS degradación limpia y detener() idempotente", (r_vacio, r_sim, r_det))
 
+    # ---------------- PH12: Auditoría WCAG AA de tokens secundarios en word_gris_oscuro ----------------
+    wgo = (tema_v2.get("palettes") or {}).get("word_gris_oscuro", {}).get("palette", {})
+    pares_wgo = [
+        ("FontColor", "DocColor", 4.5), ("Links", "DocColor", 4.5), ("LinksVisited", "DocColor", 4.5),
+        ("Spell", "DocColor", 4.5), ("Grammar", "DocColor", 4.5),
+        ("DocBoundaries", "DocColor", 3.0), ("TableBoundaries", "DocColor", 3.0),
+        ("WriterSectionBoundaries", "DocColor", 3.0), ("WriterPageBreaks", "DocColor", 3.0),
+        ("WriterNonPrintChars", "DocColor", 3.0), ("WriterTextGrid", "DocColor", 3.0),
+        ("FontColor", "WriterFieldShadings", 4.5), ("FontColor", "CalcNotesBackground", 4.5),
+        ("WindowTextColor", "WindowColor", 4.5), ("ButtonTextColor", "ButtonColor", 4.5),
+        ("ActiveTextColor", "ActiveColor", 4.5), ("SeparatorColor", "WindowColor", 3.0),
+        ("ActiveBorderColor", "WindowColor", 3.0), ("MenuBorderColor", "MenuColor", 3.0),
+        ("InactiveBorderColor", "WindowColor", 3.0),
+    ] + [("Author%d" % i, "DocColor", 4.5) for i in range(1, 10)]
+    bajos_wgo = []
+    for fg, bg, mn in pares_wgo:
+        r_c = et.contraste_wcag(wgo[fg], wgo[bg])
+        if r_c < mn:
+            bajos_wgo.append("%s/%s=%.2f<%.1f" % (fg, bg, r_c, mn))
+    res(not bajos_wgo, "PH12",
+        "WCAG AA en word_gris_oscuro (comentarios/autores, tablas, bordes, ortografía, gramática, selección)",
+        bajos_wgo)
+
+    # ---------------- PH13: Motor editorial incremental sobre manuscrito 42.000+ palabras ----------------
+    import time as _time13
+    manuscrito, total_pal_ms = hp.generar_manuscrito_sintetico(42000)
+    inc = hp.AnalizadorIncrementalProsa(ventana_eco=35, radio_ventana=2, debounce_ms=150.0)
+    idx_mid = len(manuscrito) // 2
+    t0 = _time13.perf_counter()
+    r_inc1 = inc.analizar_parrafo_activo(manuscrito, idx_mid, ahora_ts=100.0, forzar=True)
+    ms_1 = (_time13.perf_counter() - t0) * 1000.0
+    # Segunda llamada dentro del debounce -> debe devolver cache instantaneamente
+    r_deb = inc.analizar_parrafo_activo(manuscrito, idx_mid, ahora_ts=100.05, forzar=False)
+    # Edicion en vivo de un solo parrafo dentro de 42.000+ palabras (vecinos salen de cache por hash)
+    manuscrito[idx_mid] = "El faro iluminaba la costa oscura; otro faro brillaba lentamente, básicamente sin pausa."
+    t1 = _time13.perf_counter()
+    r_inc2 = inc.analizar_parrafo_activo(manuscrito, idx_mid, ahora_ts=101.0, forzar=False)
+    ms_2 = (_time13.perf_counter() - t1) * 1000.0
+    cats2 = {h["categoria"] for h in r_inc2["hallazgos"]}
+    ok_ph13 = (
+        total_pal_ms >= 40000
+        and ms_1 < 25.0 and ms_2 < 25.0
+        and r_deb.get("debounced") is True
+        and inc.cache_hits >= 4
+        and {"eco", "adverbio_mente", "muletilla"}.issubset(cats2)
+    )
+    res(ok_ph13, "PH13",
+        "Motor editorial incremental (42.000+ pal.): caché por hash, debounce y edición O(1) < 25 ms",
+        "pal=%d ms1=%.2f ms2=%.2f hits=%d cats=%s" % (total_pal_ms, ms_1, ms_2, inc.cache_hits, sorted(cats2)))
+
     print("Resumen powerhouse: %d FAIL" % fallos)
     return fallos
 

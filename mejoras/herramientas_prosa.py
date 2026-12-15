@@ -13,6 +13,7 @@ y usarse tanto desde motor_escritura.py como desde scripts externos:
 """
 import datetime
 import difflib
+import hashlib
 import html
 import json
 import os
@@ -834,3 +835,191 @@ def resumen_sesiones_hoy(ruta_jsonl, fecha=None):
         "sesiones_hoy": sesiones,
         "minutos_hoy": round(duracion / 60.0, 1),
     }
+
+
+# ------------------------------------------------------------------ Análisis incremental O(1) para manuscritos largos
+
+class AnalizadorIncrementalProsa:
+    """Analizador editorial incremental centrado en el párrafo activo y una ventana local (±radio).
+
+    Usa caché por hash de contenido (blake2b) por párrafo y debounce configurable para mantener
+    complejidad O(1) respecto a la longitud total del documento durante la edición en vivo.
+    El escaneo de documento completo permanece disponible explícitamente vía auditar_prosa_detallada().
+    """
+
+    def __init__(self, ventana_eco=35, radio_ventana=2, debounce_ms=250.0,
+                 umbral_parrafo=120, muletillas=None, max_cache=4096):
+        self.ventana_eco = int(ventana_eco)
+        self.radio_ventana = max(0, int(radio_ventana))
+        self.debounce_seg = max(0.0, float(debounce_ms) / 1000.0)
+        self.umbral_parrafo = int(umbral_parrafo)
+        lista_mul = [m.strip().lower() for m in (muletillas if muletillas is not None else MULETILLAS_DEFECTO) if m and m.strip()]
+        self._pats_mul = [
+            (mul, re.compile(r"(?<!\w)" + re.escape(mul) + r"(?!\w)", re.IGNORECASE))
+            for mul in lista_mul
+        ]
+        self._max_cache = int(max_cache)
+        self._cache_parrafos = {}  # hash_str -> entrada local precalculada
+        self._ultimo_ts = 0.0
+        self._ultima_clave = None
+        self._ultimo_res = None
+        self.cache_hits = 0
+        self.cache_misses = 0
+
+    @staticmethod
+    def _hash_parrafo(texto):
+        return hashlib.blake2b(str(texto or "").encode("utf-8"), digest_size=12).hexdigest()
+
+    def _analizar_parrafo_cacheado(self, texto):
+        h = self._hash_parrafo(texto)
+        hit = self._cache_parrafos.get(h)
+        if hit is not None:
+            self.cache_hits += 1
+            return h, hit
+        self.cache_misses += 1
+        p_txt = str(texto or "")
+        hallazgos_locales = []
+        tokens = []  # (norm, orig, start, end, es_sig)
+        n_pal = 0
+        if p_txt.strip():
+            for m in _RE_PALABRA_POS.finditer(p_txt):
+                orig = m.group(0)
+                low = orig.lower()
+                norm = _quitar_tildes(low)
+                n_pal += 1
+                if low.endswith("mente") and len(low) > 6 and norm not in NO_ADVERBIOS_MENTE:
+                    hallazgos_locales.append({
+                        "categoria": "adverbio_mente",
+                        "severidad": "baja",
+                        "inicio": m.start(),
+                        "fin": m.end(),
+                        "fragmento": orig,
+                        "mensaje": f"Adverbio en -mente: «{orig}».",
+                    })
+                es_sig = len(norm) >= 4 and norm not in STOPWORDS_ES
+                tokens.append((norm, orig, m.start(), m.end(), es_sig))
+            for _mul, pat in self._pats_mul:
+                for m in pat.finditer(p_txt):
+                    hallazgos_locales.append({
+                        "categoria": "muletilla",
+                        "severidad": "media",
+                        "inicio": m.start(),
+                        "fin": m.end(),
+                        "fragmento": m.group(0),
+                        "mensaje": f"Muletilla frecuente: «{m.group(0)}».",
+                    })
+            if n_pal > self.umbral_parrafo:
+                hallazgos_locales.append({
+                    "categoria": "parrafo_largo",
+                    "severidad": "media",
+                    "inicio": 0,
+                    "fin": min(len(p_txt), 40),
+                    "fragmento": p_txt[:60].strip() + ("…" if len(p_txt) > 60 else ""),
+                    "mensaje": f"Párrafo largo: {n_pal} palabras (umbral: {self.umbral_parrafo}).",
+                })
+            for hc in _comprobar_balance_parrafo(p_txt, 0):
+                hc_loc = dict(hc)
+                hc_loc.pop("parrafo", None)
+                hallazgos_locales.append(hc_loc)
+
+        entrada = {
+            "palabras": n_pal,
+            "tokens": tokens,
+            "locales": hallazgos_locales,
+        }
+        if len(self._cache_parrafos) >= self._max_cache:
+            # Evicción simple de la mitad más vieja (orden de inserción Python 3.7+)
+            for k_old in list(self._cache_parrafos.keys())[: self._max_cache // 2]:
+                self._cache_parrafos.pop(k_old, None)
+        self._cache_parrafos[h] = entrada
+        return h, entrada
+
+    def analizar_parrafo_activo(self, parrafos, idx_activo, ahora_ts=None, forzar=False):
+        """Analiza el párrafo `idx_activo` y ecos contra su ventana vecina (±radio_ventana)."""
+        ahora = time.perf_counter() if ahora_ts is None else float(ahora_ts)
+        n_total = len(parrafos)
+        if n_total == 0:
+            return {"parrafo": 0, "palabras_parrafo": 0, "hallazgos": [], "ventana": (0, 0), "debounced": False}
+        idx = max(0, min(int(idx_activo), n_total - 1))
+        ini = max(0, idx - self.radio_ventana)
+        fin = min(n_total - 1, idx + self.radio_ventana)
+
+        h_act = self._hash_parrafo(parrafos[idx])
+        clave_deb = (idx, ini, fin, h_act)
+        if (not forzar and self._ultimo_res is not None
+                and self._ultima_clave == clave_deb
+                and (ahora - self._ultimo_ts) < self.debounce_seg):
+            copia = dict(self._ultimo_res)
+            copia["debounced"] = True
+            return copia
+
+        entradas = []
+        for p_i in range(ini, fin + 1):
+            _h, ent = self._analizar_parrafo_cacheado(parrafos[p_i])
+            entradas.append((p_i, ent))
+
+        # Ecos léxicos en la ventana local, reportando hallazgos que caen en el párrafo activo
+        hallazgos = []
+        ultimas = {}
+        idx_global = 0
+        pal_act = 0
+        for p_i, ent in entradas:
+            if p_i == idx:
+                pal_act = ent["palabras"]
+                for hl in ent["locales"]:
+                    item = dict(hl)
+                    item["parrafo"] = p_i
+                    hallazgos.append(item)
+            for norm, orig, st, en, es_sig in ent["tokens"]:
+                if es_sig:
+                    prev = ultimas.get(norm)
+                    if prev is not None:
+                        dist = idx_global - prev
+                        if 0 < dist <= self.ventana_eco and p_i == idx:
+                            hallazgos.append({
+                                "categoria": "eco",
+                                "severidad": "media",
+                                "parrafo": p_i,
+                                "inicio": st,
+                                "fin": en,
+                                "fragmento": orig,
+                                "mensaje": f"Eco léxico: «{orig}» repetida a {dist} palabra(s) de distancia.",
+                            })
+                    ultimas[norm] = idx_global
+                idx_global += 1
+
+        res = {
+            "parrafo": idx,
+            "palabras_parrafo": pal_act,
+            "ventana": (ini, fin),
+            "hallazgos": hallazgos,
+            "debounced": False,
+        }
+        self._ultimo_ts = ahora
+        self._ultima_clave = clave_deb
+        self._ultimo_res = res
+        return res
+
+
+def generar_manuscrito_sintetico(palabras_objetivo=42000):
+    """Genera un manuscrito sintético determinista de >= palabras_objetivo para benchmarks."""
+    semillas = [
+        "El viento del sur golpeaba los cristales altos de la biblioteca mientras las páginas amarillas crujían con suavidad sobre la mesa de roble.",
+        "Elena sostuvo la lámpara de latón cerca del mapa antiguo y trazó con el índice la ruta marítima que bordeaba el archipiélago desierto.",
+        "—No volveremos al muelle antes del alba —advirtió Martín mientras aseguraba los nudos húmedos de la cuerda gruesa.",
+        "Entre los pasillos de piedra resonaba el péndulo constante del reloj antiguo, marcando las horas largas de la vigilia nocturna.",
+        "Los cuadernos de bitácora conservaban anotaciones meticulosas sobre corrientes frías, faros apagados y puertos que ya no figuraban en las cartas.",
+        "Cada capítulo exigía disciplina silenciosa, revisión atenta del ritmo narrativo y cuidado extremo en los diálogos de los personajes principales.",
+    ]
+    parrafos = []
+    total = 0
+    i = 0
+    while total < int(palabras_objetivo):
+        s1 = semillas[i % len(semillas)]
+        s2 = semillas[(i + 2) % len(semillas)]
+        s3 = semillas[(i + 4) % len(semillas)]
+        p = f"Escena {i + 1}. {s1} {s2} {s3}"
+        parrafos.append(p)
+        total += len(_RE_PALABRA_POS.findall(p))
+        i += 1
+    return parrafos, total
