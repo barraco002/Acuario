@@ -6,20 +6,28 @@
 #       [--gate datos\gate.json] [--barra] [--forzar] [--desinstalar]
 import argparse, json, os, shutil, sys
 import xml.etree.ElementTree as ET
-import uno
-from com.sun.star.awt import KeyEvent
+try:
+    import uno
+    from com.sun.star.awt import KeyEvent
+except Exception:
+    uno = None
+    KeyEvent = None
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 PROYECTO = os.path.dirname(AQUI)
 sys.path.insert(0, AQUI)
 sys.path.insert(0, os.path.join(PROYECTO, "herramientas"))
-import lo  # noqa: E402
+try:
+    import lo  # noqa: E402
+except Exception:
+    lo = None
 # F2.2: la barra podada se genera desde ui_manifest.json via ui_guard, importado desde mejoras\
 # (fuente junto a este instalador), NO desde la copia en Scripts\python del perfil: esa copia la
 # escribe instalar_motor_py mas abajo, asi que importarla aqui usaria una version posiblemente
 # vieja hasta ese copiado. La fuente en mejoras es la autoridad y siempre esta presente al
 # ejecutar el instalador.
 import ui_guard  # noqa: E402
+import respaldos_aquarius  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -380,7 +388,56 @@ def main():
     ap.add_argument("--tema", default=None, help="tema inicial (defecto: word_gris_oscuro)")
     ap.add_argument("--forzar", action="store_true", help="reemplaza atajos ocupados por otros comandos")
     ap.add_argument("--desinstalar", action="store_true")
+    ap.add_argument("--listar-respaldos", action="store_true",
+                    help="lista los respaldos persistentes en %%LOCALAPPDATA%%\\Aquarius\\backups")
+    ap.add_argument("--restaurar", default=None, metavar="OBJETIVO",
+                    help="restaura 'ultimo' o un <id> de respaldo exigiendo SOFFICE_CLOSED=True")
+    ap.add_argument("--backups-dir", default=None,
+                    help="directorio de respaldos persistentes (override para pruebas)")
+    ap.add_argument("--sin-respaldo", action="store_true",
+                    help="omite el respaldo automatico previo en %%LOCALAPPDATA%%\\Aquarius\\backups")
     a = ap.parse_args()
+
+    if a.listar_respaldos:
+        lista = respaldos_aquarius.listar_respaldos(backups_dir=a.backups_dir)
+        if not lista:
+            print("Sin respaldos en %s" % respaldos_aquarius.dir_respaldos_persistentes(a.backups_dir))
+            return 0
+        print("Respaldos en %s (%d):" % (respaldos_aquarius.dir_respaldos_persistentes(a.backups_dir), len(lista)))
+        for e in lista:
+            est = "OK" if e.get("valido") else ("CORRUPTO: " + str(e.get("estado")))
+            print("  %s | %s | LO=%s | %s/%s | %s B | %s" % (
+                e.get("id"), e.get("timestamp_iso", "?"), e.get("soffice_version", "?"),
+                e.get("workspace", "?"), e.get("theme", "?"), e.get("bytes", "?"), est))
+        return 0
+
+    def _resolver_user_dir(perfil_arg):
+        if lo is not None:
+            return lo.carpeta_user(perfil_arg)
+        if perfil_arg in ("real", "clon"):
+            return ui_guard.resolver_perfil(perfil_arg)
+        p_norm = perfil_arg
+        if p_norm.lower().startswith("file:///"):
+            from urllib.parse import unquote
+            p_norm = unquote(p_norm[8:]).replace("/", os.sep)
+        return os.path.join(p_norm, "user") if os.path.basename(p_norm).lower() != "user" else p_norm
+
+    if a.restaurar:
+        user_dir_r = _resolver_user_dir(a.perfil)
+        try:
+            r_rest = respaldos_aquarius.restaurar_respaldo(
+                user_dir_r, objetivo=a.restaurar, backups_dir=a.backups_dir
+            )
+        except Exception as exc:
+            print("ERROR al restaurar: %s" % exc)
+            return 2
+        print("Restaurado respaldo %s en %s (%d B, sha256=%s, derivas_post=%d)" % (
+            r_rest["id"], user_dir_r, r_rest["bytes"], r_rest["sha256"][:16], r_rest["derivas"]))
+        return 0 if r_rest["derivas"] == 0 else 1
+
+    if uno is None or lo is None:
+        raise SystemExit("Instalar/desinstalar requiere el Python de LibreOffice (D:\\LibreOffice\\program\\python.exe).")
+
     gate = {}
     if os.path.exists(a.gate):
         with open(a.gate, encoding="utf-8-sig") as f:
@@ -393,6 +450,16 @@ def main():
     a.datos = os.path.normpath(a.datos).rstrip("\\")
     if not a.desinstalar and not os.path.isdir(a.boveda):
         print("AVISO: la carpeta de la boveda no existe (%s); Abrir/Exportar Obsidian fallara hasta que exista." % a.boveda)
+
+    # Respaldo persistente automatico antes de modificar el perfil real (o si --backups-dir fue indicado)
+    if (not a.desinstalar and not a.sin_respaldo
+            and (a.perfil == "real" or a.backups_dir is not None)
+            and os.path.isfile(os.path.join(user_dir, "registrymodifications.xcu"))):
+        man_bk = respaldos_aquarius.crear_respaldo(
+            user_dir, backups_dir=a.backups_dir, etiqueta="pre-instalar-" + str(a.perfil)
+        )
+        print("respaldo persistente creado: %s (LO=%s, sha256=%s)" % (
+            man_bk["id"], man_bk["soffice_version"], man_bk["sha256"][:16]))
 
     with lo.Sesion(a.perfil, a.pipe) as ctx:
         cfg = lo.servicio(ctx, "com.sun.star.ui.ModuleUIConfigurationManagerSupplier").getUIConfigurationManager(MODULO)
@@ -533,6 +600,11 @@ def main():
         cfg.store()
     # Aplicar XCU del espacio de trabajo y tema elegidos una vez cerrado soffice
     _filas_ws, _cod_ws = ui_guard.reparar(user_dir)
+    if a.perfil == "real" or os.environ.get("AQUARIUS_STATE_PATH"):
+        try:
+            respaldos_aquarius.guardar_estado_local(user_dir)
+        except Exception:
+            pass
     return 0
 
 

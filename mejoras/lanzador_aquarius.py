@@ -239,7 +239,8 @@ def _lanzar_real(cmd, timeout=60):
 class Lanzador:
     def __init__(self, base=None, detectar_fn=None, buscar_python_fn=None,
                  ruta_soffice_fn=None, correr_verificar=None, correr_reparar=None,
-                 lanzar_fn=None, registrar_fn=None):
+                 lanzar_fn=None, registrar_fn=None, detectar_cambio_fn=None,
+                 estado_path=None, perfil="real"):
         self.base = os.path.abspath(base) if base else BASE_DEFECTO
         self.detectar_fn = detectar_fn or detectar_soffice
         self.buscar_python_fn = buscar_python_fn or buscar_python
@@ -248,6 +249,9 @@ class Lanzador:
         self.correr_reparar = correr_reparar or _correr_ui_guard
         self.lanzar_fn = lanzar_fn or _lanzar_real
         self.registrar_fn = registrar_fn or self._registrar_a_log
+        self.detectar_cambio_fn = detectar_cambio_fn
+        self.estado_path = estado_path
+        self.perfil = perfil
 
     # -- caminos derivados de la ubicacion del script (independiente de la carpeta)
     @property
@@ -298,10 +302,50 @@ class Lanzador:
             dec["arranque"] = False
         return dec
 
+    def _evaluar_cambio_entorno(self):
+        if self.detectar_cambio_fn is not None:
+            try:
+                return self.detectar_cambio_fn()
+            except Exception:
+                return None
+        # Solo consultar state.json si el archivo existe y estamos con los hooks reales por defecto
+        try:
+            if AQUI not in sys.path:
+                sys.path.insert(0, AQUI)
+            import respaldos_aquarius as _ra
+            st_ruta = _ra.ruta_estado_local(self.estado_path)
+            if not os.path.isfile(st_ruta):
+                return None
+            import ui_guard as _ug
+            user_dir = _ug.resolver_perfil(self.perfil)
+            return _ra.detectar_cambio_entorno(
+                user_dir, soffice_path=self.ruta_soffice_fn(), estado_path=st_ruta
+            )
+        except Exception:
+            return None
+
+    def _actualizar_estado_tras_limpio(self):
+        try:
+            if self.detectar_cambio_fn is not None and not self.estado_path:
+                return
+            if AQUI not in sys.path:
+                sys.path.insert(0, AQUI)
+            import respaldos_aquarius as _ra
+            st_ruta = _ra.ruta_estado_local(self.estado_path)
+            if not self.estado_path and not os.path.isfile(st_ruta):
+                return
+            import ui_guard as _ug
+            user_dir = _ug.resolver_perfil(self.perfil)
+            if os.path.isdir(user_dir):
+                _ra.guardar_estado_local(user_dir, soffice_path=self.ruta_soffice_fn(), estado_path=st_ruta)
+        except Exception:
+            pass
+
     def ejecutar(self, archivos=()):
         archivos = list(archivos or [])
         dec = {"estado_soffice": None, "verificacion": "omitida",
-               "reparacion": "omitida", "arranque": False, "comando": None}
+               "reparacion": "omitida", "arranque": False, "comando": None,
+               "cambio_entorno": None}
         try:
             estado = self.detectar_fn()
         except Exception:
@@ -314,6 +358,12 @@ class Lanzador:
             # el perfil ante la duda (A38). Solo "cerrado" confirmado pasa al frio.
             self.registrar(FRASE_CALIENTE)
             return self._arrancar(archivos, dec)
+
+        # Frio: verificar si hubo cambio de version de soffice.bin o hash critico del XCU.
+        cambio = self._evaluar_cambio_entorno()
+        if isinstance(cambio, dict) and cambio.get("cambio"):
+            dec["cambio_entorno"] = cambio
+            self.registrar("actualizacion/cambio detectado (%s): disparando ui_guard" % ", ".join(cambio.get("motivos") or []))
 
         # Frio: verificar primero (solo lectura).
         py = self.buscar_python_fn()
@@ -331,10 +381,12 @@ class Lanzador:
             return self._arrancar(archivos, dec)
         if rc_ver == 0:
             self.registrar("verificar-ui exit=0: UI limpia, sin reparar")
+            if isinstance(cambio, dict) and cambio.get("cambio"):
+                self._actualizar_estado_tras_limpio()
             return self._arrancar(archivos, dec)
 
         # Deriva (exit 2/3/otro): reparar una vez; el guardian vuelve a
-        # comprobar su guarda de proceso antes de escribir nada.
+        # comprobar su propia guarda de proceso antes de escribir nada.
         self.registrar("verificar-ui exit=%s: deriva detectada, reparando" % rc_ver)
         rc_rep, _salida_rep = self.correr_reparar(self.comando_reparar(py))
         dec["reparacion"] = rc_rep
@@ -342,6 +394,8 @@ class Lanzador:
             self.registrar("reparar-ui no ejecutable: se arranca sin reparar mas")
         else:
             self.registrar("reparar-ui exit=%s" % rc_rep)
+            if rc_rep == 0:
+                self._actualizar_estado_tras_limpio()
         return self._arrancar(archivos, dec)
 
 

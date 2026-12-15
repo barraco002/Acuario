@@ -56,7 +56,8 @@ jobs:
             @{ args = @('herramientas\probar_aquarius.py'); fuera = 'AQ0[789]'; por = 'AQ07-09 validados en fixture por probar_ci_sintetico.py' },
             @{ args = @('herramientas\probar_powerhouse.py'); fuera = $null; por = 'Suite unitaria Powerhouse v2' },
             @{ args = @('herramientas\probar_idempotencia.py'); fuera = $null; por = 'Idempotencia XCU (0 bytes crecimiento)' },
-            @{ args = @('herramientas\probar_ci_sintetico.py'); fuera = $null; por = 'Fixture sanitizado: AQ07-09 + XML + workspace schema' }
+            @{ args = @('herramientas\probar_ci_sintetico.py'); fuera = $null; por = 'Fixture sanitizado: AQ07-09 + XML + workspace schema' },
+            @{ args = @('herramientas\probar_respaldos.py'); fuera = $null; por = 'Respaldos persistentes, rollback atomico y deteccion version LO' }
           )
           $resumen = @('### Acuario · pruebas sin LibreOffice · ' + (git rev-parse --short HEAD), '', '| Prueba | FAIL | Nota |', '|---|---|---|')
           $mal = 0
