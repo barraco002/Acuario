@@ -88,30 +88,103 @@ def huella(ruta):
     return hashlib.sha256(open(ruta, "rb").read()).hexdigest()
 
 
-def preparar_sandbox():
-    """Clon minimo (XCU + standardbar + menubar) en TEMP, con centinela .pack."""
+def _generar_menubar_sintetico_xml(man):
+    """Genera un menubar.xml minimo valido con el arbol Escritura del manifiesto (para CI sin perfil)."""
+    import xml.etree.ElementTree as _ET
+
+    NS_M = "http://openoffice.org/2001/menu"
+    _ET.register_namespace("menu", NS_M)
+
+    def qm(tag):
+        return "{%s}%s" % (NS_M, tag)
+
+    raiz = _ET.Element(qm("menubar"), {qm("id"): "menubar"})
+    menu = _ET.SubElement(raiz, qm("menu"), {qm("id"): man["menubar_id"], qm("label"): "~Escritura"})
+    pop = _ET.SubElement(menu, qm("menupopup"))
+
+    def poblar(contenedor, nodos):
+        for n in nodos or []:
+            if n.get("separador"):
+                _ET.SubElement(contenedor, qm("menuseparator"))
+            elif "submenu" in n:
+                sm = _ET.SubElement(contenedor, qm("menu"), {qm("id"): n["submenu"], qm("label"): n.get("label", "")})
+                sp = _ET.SubElement(sm, qm("menupopup"))
+                poblar(sp, n.get("items", []))
+            elif "macro" in n and not n.get("si_g7"):
+                _ET.SubElement(contenedor, qm("menuitem"), {
+                    qm("id"): ui_guard._href_macro(n["macro"]),
+                    qm("label"): n.get("label", ""),
+                })
+
+    poblar(pop, man.get("menubar_arbol"))
+    cuerpo = _ET.tostring(raiz, encoding="unicode")
+    return '<?xml version="1.0" encoding="UTF-8"?>\n' + cuerpo + "\n"
+
+
+def _sintetizar_sandbox(user, man, rels):
+    """Construye un perfil minimo limpio en `user` desde ui_manifest.json (sin LibreOffice)."""
+    import xml.etree.ElementTree as _ET
+
+    xcu_dst = os.path.join(user, "registrymodifications.xcu")
+    os.makedirs(os.path.dirname(xcu_dst), exist_ok=True)
+    root = _ET.Element("{%s}items" % ui_guard.NS_OOR)
+    tok = man.get("xcu_data_token") or {}
+    if tok.get("path"):
+        it_tok = ui_guard._nuevo_item(tok["path"])
+        ui_guard._fijar_prop(it_tok, tok["name"], tok.get("prefijo_ok", "V2,H,") + "0,0,0,0")
+        root.append(it_tok)
+    ui_guard._aplicar_xcu(root, man)
+    ui_guard._escribir_xcu_atomico(xcu_dst, root)
+
+    std_dst = os.path.join(user, man["standardbar_rel"].replace("/", os.sep))
+    os.makedirs(os.path.dirname(std_dst), exist_ok=True)
+    with open(std_dst, "w", encoding="utf-8", newline="\n") as f:
+        f.write(ui_guard.generar_standardbar_xml(man))
+
+    mb_dst = os.path.join(user, man["menubar_rel"].replace("/", os.sep))
+    os.makedirs(os.path.dirname(mb_dst), exist_ok=True)
+    with open(mb_dst, "w", encoding="utf-8", newline="\n") as f:
+        f.write(_generar_menubar_sintetico_xml(man))
+
+
+def preparar_sandbox(forzar_sintetico=False):
+    """Clon minimo (XCU + standardbar + menubar) en TEMP, con centinela .pack.
+    Si no hay perfil clon/real en el equipo (p. ej. CI sin LibreOffice) o forzar_sintetico=True,
+    sintetiza un sandbox limpio directamente desde ui_manifest.json."""
     if ui_guard is None:
         raise RuntimeError("ui_guard no importable: %r" % (ERROR_UI,))
-    src = ui_guard.resolver_perfil("clon")
-    if not os.path.isdir(src):
-        src = ui_guard.resolver_perfil("real")
     man = ui_guard.cargar_manifest()
     tmp = tempfile.mkdtemp(prefix="f21-sandbox-")
     user = os.path.join(tmp, "user")
     rels = ["registrymodifications.xcu", man["standardbar_rel"], man["menubar_rel"]]
-    for rel in rels:
-        origen = os.path.join(src, rel.replace("/", os.sep))
-        if not os.path.exists(origen):
-            raise RuntimeError("falta %s en el perfil origen %s" % (rel, src))
-        destino = os.path.join(user, rel.replace("/", os.sep))
-        os.makedirs(os.path.dirname(destino), exist_ok=True)
-        shutil.copy2(origen, destino)
+    req = ["registrymodifications.xcu", man["menubar_rel"]]
+    estado_rel = "config/aquarius_workspace.json"
+    src = None
+    if not forzar_sintetico:
+        for cand in (ui_guard.resolver_perfil("clon"), ui_guard.resolver_perfil("real")):
+            if cand and os.path.isdir(cand) and all(os.path.exists(os.path.join(cand, r.replace("/", os.sep))) for r in req):
+                src = cand
+                break
+    if src is not None:
+        for rel in rels + [estado_rel]:
+            origen = os.path.join(src, rel.replace("/", os.sep))
+            if not os.path.exists(origen):
+                continue
+            destino = os.path.join(user, rel.replace("/", os.sep))
+            os.makedirs(os.path.dirname(destino), exist_ok=True)
+            shutil.copy2(origen, destino)
+    else:
+        _sintetizar_sandbox(user, man, rels)
     pack = os.path.join(user, "pack", man["standardbar_rel"].replace("/", os.sep))
     os.makedirs(os.path.dirname(pack), exist_ok=True)
     with open(pack, "wb") as f:
         f.write(b"centinela-pack-f21\n")
     backups = os.path.join(tmp, "backups-ui")
-    rutas = {rel: os.path.join(user, rel.replace("/", os.sep)) for rel in rels}
+    rutas = {
+        rel: os.path.join(user, rel.replace("/", os.sep))
+        for rel in (rels + [estado_rel])
+        if os.path.exists(os.path.join(user, rel.replace("/", os.sep)))
+    }
     return tmp, user, man, pack, backups, rutas
 
 
@@ -162,9 +235,28 @@ def prueba_ui_guard(tid_prefijo):
             "Con Writer abierto, reparar-ui aborta (exit 3) aunque la UI este limpia (A38 primero)",
             "exit=%r hashesIguales=%s packExiste=%s" % (codigo3, despues3 == antes, os.path.exists(pack)))
         shutil.rmtree(tmp, ignore_errors=True)
+
+        # L-c: sandbox sintetico (como en CI sin LibreOffice) -> verificar=0 y reparar no-op
+        tmp_s, user_s, man_s, pack_s, backups_s, rutas_s = preparar_sandbox(forzar_sintetico=True)
+        try:
+            ui_guard.dir_respaldos = lambda ud: backups_s
+            ui_guard.soffice_usa_perfil = lambda ud: (False, [])
+            antes_s = {rel: huella(r) for rel, r in rutas_s.items()}
+            filas_s, derivas_s = ui_guard.verificar(user_s, man_s)
+            filas_rep_s, cod_s = ui_guard.reparar(user_s, man_s)
+            despues_s = {rel: huella(r) for rel, r in rutas_s.items()}
+            ok_s = (derivas_s == 0 and cod_s == 0 and despues_s == antes_s
+                    and os.path.exists(pack_s) and not os.path.exists(backups_s))
+            res(ok_s, tid_prefijo + "c",
+                "Sandbox sintetico (CI sin LibreOffice): verificar 0 derivas y reparar no-op",
+                "derivas=%r exit=%r respaldo=%s hashes=%s"
+                % (derivas_s, cod_s, os.path.exists(backups_s), despues_s == antes_s))
+        finally:
+            shutil.rmtree(tmp_s, ignore_errors=True)
     except Exception as exc:
         res(False, tid_prefijo + "a", "Preparar sandbox del no-op de ui_guard", repr(exc))
         res(False, tid_prefijo + "b", "Con Writer abierto, reparar-ui aborta (exit 3) aunque la UI este limpia", repr(exc))
+        res(False, tid_prefijo + "c", "Sandbox sintetico (CI sin LibreOffice)", repr(exc))
     finally:
         ui_guard.soffice_usa_perfil = orig_usa
         ui_guard.dir_respaldos = orig_backups
@@ -382,6 +474,74 @@ def main():
     res(elegido == sys.executable, "L12",
         "buscar_python: sys.executable (el interprete que ya corre el lanzador) es el primer candidato",
         "elegido=%r sys.executable=%r" % (elegido, sys.executable))
+
+    # ---------------- L13 (depuracion 2026-12-13): verificar-ui EN PROCESO, sin lanzar otro Python ----------------
+    # Por defecto el lanzador ya no arranca un segundo interprete solo para leer la UI:
+    # carga mejoras/ui_guard.py de SU base y llama a verificar() directamente. Se prueba con
+    # un ui_guard falso en una base temporal y subprocess.run saboteado (si alguien lo usa, falla).
+    def _base_con_guard_falso(cuerpo):
+        tmp = tempfile.mkdtemp(prefix="l13-base-")
+        os.makedirs(os.path.join(tmp, "mejoras"))
+        with open(os.path.join(tmp, "mejoras", "ui_guard.py"), "w", encoding="utf-8") as f:
+            f.write("def cargar_manifest():\n    return {}\n"
+                    "def resolver_perfil(arg):\n    return 'PERFIL:' + str(arg)\n" + cuerpo)
+        return tmp
+
+    casos13 = [
+        ("L13a", "UI limpia en proceso -> exit 0, sin reparar",
+         "def verificar(user_dir, man=None):\n    return (['OK x'], 0)\n", 0, "omitida", 0),
+        ("L13b", "Deriva en proceso -> exit 2 y repara una vez",
+         "def verificar(user_dir, man=None):\n    return (['DRIFT x'] * 3, 3)\n", 2, 0, 1),
+        ("L13c", "ui_guard que revienta -> falla cerrada (None), sin reparar, arranca igual",
+         "def verificar(user_dir, man=None):\n    raise ValueError('xcu roto')\n", None, "omitida", 0),
+    ]
+    run_original = subprocess.run
+    for tid, desc, cuerpo, rc_esp, rep_esp, n_rep_esp in casos13:
+        base13 = _base_con_guard_falso(cuerpo)
+        llamadas_sub = []
+
+        def _sabotaje(*a, **k):
+            llamadas_sub.append(a)
+            raise AssertionError("subprocess.run usado en verificar en proceso")
+
+        f_rep = Falso([(0, "")])
+        f_lanz = Falso()
+        logs13 = []
+        try:
+            subprocess.run = _sabotaje
+            lanz = L.Lanzador(base=base13, detectar_fn=lambda: "cerrado",
+                              buscar_python_fn=lambda: sys.executable,
+                              ruta_soffice_fn=lambda: "soffice.bin",
+                              correr_reparar=f_rep, lanzar_fn=f_lanz,
+                              registrar_fn=logs13.append)
+            dec = lanz.ejecutar([])
+            ok = (dec["verificacion"] == rc_esp and dec["reparacion"] == rep_esp
+                  and len(f_rep.llamadas) == n_rep_esp and dec["arranque"] is True
+                  and not llamadas_sub)
+            det = "dec=%r reparar=%d subprocess=%d logs=%r" % (dec, len(f_rep.llamadas), len(llamadas_sub), logs13)
+        except Exception as exc:
+            ok, det = False, "ERROR %r" % (exc,)
+        finally:
+            subprocess.run = run_original
+            shutil.rmtree(base13, ignore_errors=True)
+        res(ok, tid, desc, det)
+
+    # ---------------- L14: deteccion Win32 directa sin lanzar tasklist ----------------
+    orig_tasklist = L._correr_tasklist
+    try:
+        def _sin_tasklist(_cmd):
+            raise AssertionError("_correr_tasklist invocado pese a ruta Win32 directa")
+
+        L._correr_tasklist = _sin_tasklist
+        est_w32 = L._detectar_soffice_win32() if hasattr(L, "_detectar_soffice_win32") else None
+        est_det = L.detectar_soffice()
+        ok14 = est_w32 in ("abierto", "cerrado") and est_det == est_w32
+        res(ok14, "L14", "detectar_soffice usa Win32 directa sin lanzar tasklist",
+            "win32=%r detectar=%r" % (est_w32, est_det))
+    except Exception as exc:
+        res(False, "L14", "detectar_soffice usa Win32 directa sin lanzar tasklist", repr(exc))
+    finally:
+        L._correr_tasklist = orig_tasklist
 
     print("Resumen lanzador: %d FAIL" % fallos)
     return fallos

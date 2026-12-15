@@ -236,6 +236,10 @@ def main():
         # F3.2: AQUARIUS.ott, H1 #7DD3C7 <-> claro #0F766E, sin ensuciar Modified y de vuelta en AQUARIUS oscuro.
         url_aq = uno.systemPathToFileUrl(os.path.join(lo.carpeta_user(a.perfil), "template", "AQUARIUS.ott"))
         doc_tm = lo.abrir_oculto(ctx, url_aq, lo.pv("AsTemplate", True))
+        _cs0 = lo.leer(ctx, "/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme")
+        _sym0 = lo.leer(ctx, "/org.openoffice.Office.Common/Misc", "SymbolStyle")
+        _app0 = lo.leer(ctx, "/org.openoffice.Office.Common/Appearance", "ApplicationAppearance")
+        _wh0 = lo.leer(ctx, "/org.openoffice.Office.Common/Appearance", "UseOnlyWhiteDocBackground")
         try:
             doc_tm.setModified(False)
             h1 = doc_tm.StyleFamilies.getByName("ParagraphStyles").getByName("Heading 1")
@@ -261,6 +265,19 @@ def main():
                 (hex(c_osc0), hex(c_claro), hex(c_osc1), mod_claro, p_d.CharColor))
         finally:
             doc_tm.close(True)
+            try:
+                _c_cs = lo.config(ctx, "/org.openoffice.Office.UI/ColorScheme", escribir=True)
+                _c_cs.setPropertyValue("CurrentColorScheme", _cs0)
+                _c_cs.commitChanges()
+                _c_mi = lo.config(ctx, "/org.openoffice.Office.Common/Misc", escribir=True)
+                _c_mi.setPropertyValue("SymbolStyle", _sym0)
+                _c_mi.commitChanges()
+                _c_ap = lo.config(ctx, "/org.openoffice.Office.Common/Appearance", escribir=True)
+                _c_ap.setPropertyValue("ApplicationAppearance", _app0)
+                _c_ap.setPropertyValue("UseOnlyWhiteDocBackground", _wh0)
+                _c_ap.commitChanges()
+            except Exception:
+                pass
 
         # ---------------- A07: Monitor Sprint (S2), Meta diaria, Racha y Panel Calc (S3) ----------------
         datos_sp = os.path.join(TMP_DIR, "datos-sprints")
@@ -805,25 +822,30 @@ def main():
         except Exception as e29:
             res(False, "A29", "Paleta AQUARIUS en xcu", repr(e29)[:160])
 
-        # ---------------- A30: Barra estandar podada (parser XML del perfil) ----------------
+        # ---------------- A30: Barra estandar (segun espacio activo: nativo en word/clasico, podada en aquarius) ----------------
         try:
             import re as _re30
+            sys.path.insert(0, os.path.join(PROYECTO, "mejoras"))
+            import ui_guard as _ug30  # noqa: E402
+            _ws30 = _ug30.cargar_estado_workspace(lo.carpeta_user(a.perfil))
             _ruta30 = os.path.join(lo.carpeta_user(a.perfil), "config", "soffice.cfg", "modules", "swriter", "toolbar", "standardbar.xml")
-            _xml30 = open(_ruta30, encoding="utf-8").read()
-            _hrefs30 = _re30.findall(r'xlink:href="([^"]*)"', _xml30)
-            _orden30 = [h.rsplit("Escritura.Escritura.", 1)[-1].split("?")[0] if "Escritura.Escritura." in h else h for h in _hrefs30]
-            _esperado30 = ["ModoConcentracion", "SprintDeEscritura", "NormalizarTipografia", "AnalizarProsa",
-                           ".uno:Save", ".uno:Undo", ".uno:Redo", ".uno:ControlCodes"]
-            _seps30 = _xml30.count("toolbarseparator")
-            _prohib30 = [h for h in _hrefs30 if h in (".uno:OpenUrl", ".uno:NewDoc", ".uno:ExportDirectToPDF",
-                                                      ".uno:Print", ".uno:PrintPreview", ".uno:Cut", ".uno:Copy",
-                                                      ".uno:Paste", ".uno:InsertTable", ".uno:InsertGraphic", ".uno:HyperlinkDialog",
-                                                      ".uno:SearchDialog")]
-            res(_orden30 == _esperado30 and _seps30 == 1 and not _prohib30,
-                "A30", "Barra estandar podada: exactamente 8 controles (4 de escritura + 4 esenciales), 1 separador, sin oficina",
-                "orden=%r seps=%d prohibidos=%r" % (_orden30, _seps30, _prohib30[:3]))
+            if _ws30.get("workspace") == "aquarius":
+                _xml30 = open(_ruta30, encoding="utf-8").read()
+                _hrefs30 = _re30.findall(r'xlink:href="([^"]*)"', _xml30)
+                _orden30 = [h.rsplit("Escritura.Escritura.", 1)[-1].split("?")[0] if "Escritura.Escritura." in h else h for h in _hrefs30]
+                _esperado30 = ["ModoConcentracion", "SprintDeEscritura", "NormalizarTipografia", "AnalizarProsa",
+                               ".uno:Save", ".uno:Undo", ".uno:Redo", ".uno:ControlCodes"]
+                _seps30 = _xml30.count("toolbarseparator")
+                res(_orden30 == _esperado30 and _seps30 == 1,
+                    "A30", "Barra estandar podada (modo aquarius): 8 controles y 1 separador",
+                    "orden=%r seps=%d" % (_orden30, _seps30))
+            else:
+                _no_podada30 = not _ug30.es_standardbar_podada(_ruta30, _ug30.cargar_manifest())
+                res(_no_podada30,
+                    "A30", "Espacio %s: standardbar nativa preservada (sin poda destructiva)" % _ws30.get("workspace"),
+                    "ruta=%r existe=%s" % (_ruta30, os.path.exists(_ruta30)))
         except Exception as e30:
-            res(False, "A30", "Barra estandar podada (parser XML)", repr(e30)[:160])
+            res(False, "A30", "Barra estandar segun espacio activo", repr(e30)[:160])
 
         # ---------------- A31: Geometria limpia por defecto (sin reglas; lateral si se puede) ----------------
         doc31 = lo.abrir_oculto(ctx, "private:factory/swriter")
@@ -1219,36 +1241,47 @@ def main():
         finally:
             doc34.close(True)
 
-        # ---------------- A35: Cabecera de 1 fila (standardbar visible; textobjectbar fuera y no contextual; sin reglas ni lateral) ----------------
+        # ---------------- A35: Cabecera segun espacio activo (word Ribbon no destructivo vs aquarius 1 fila) ----------------
         doc35 = lo.abrir_oculto(ctx, "private:factory/swriter")
         try:
+            sys.path.insert(0, os.path.join(PROYECTO, "mejoras"))
+            import ui_guard as _ug35  # noqa: E402
+            _ws35 = _ug35.cargar_estado_workspace(lo.carpeta_user(a.perfil))
             _est35 = lo.config(ctx, "/org.openoffice.Office.UI.WriterWindowState/UIElements/States")
             def _st35(u, p):
                 try:
                     return _est35.getByName(u).getByName(p)
                 except Exception:
                     return None
-            _lm35 = None
-            try:
-                _lm35 = doc35.CurrentController.getFrame().LayoutManager.isElementVisible(
-                    "private:resource/toolbar/textobjectbar")
-            except Exception:
-                _lm35 = None
             _vs35 = doc35.CurrentController.ViewSettings.ShowRulers
-            try:
-                _sb35 = doc35.CurrentController.getSidebar().isVisible()
-            except Exception:
-                _sb35 = None
-            res(_st35("private:resource/toolbar/standardbar", "Visible") is True
-                and _st35("private:resource/toolbar/textobjectbar", "Visible") is False
-                and _st35("private:resource/toolbar/textobjectbar", "ContextSensitive") is False
-                and _lm35 is not True and _vs35 is False and _sb35 in (False, None),
-                "A35", "Cabecera limpia: standardbar visible; textobjectbar oculta y NO contextual; sin reglas ni lateral",
-                "stdV=%r txtV=%r txtCS=%r lmTxt=%r rulers=%r sidebar=%r" % (
-                    _st35("private:resource/toolbar/standardbar", "Visible"),
-                    _st35("private:resource/toolbar/textobjectbar", "Visible"),
-                    _st35("private:resource/toolbar/textobjectbar", "ContextSensitive"),
-                    _lm35, _vs35, _sb35))
+            if _ws35.get("workspace") == "aquarius":
+                _lm35 = None
+                try:
+                    _lm35 = doc35.CurrentController.getFrame().LayoutManager.isElementVisible(
+                        "private:resource/toolbar/textobjectbar")
+                except Exception:
+                    _lm35 = None
+                try:
+                    _sb35 = doc35.CurrentController.getSidebar().isVisible()
+                except Exception:
+                    _sb35 = None
+                res(_st35("private:resource/toolbar/standardbar", "Visible") is True
+                    and _st35("private:resource/toolbar/textobjectbar", "Visible") is False
+                    and _st35("private:resource/toolbar/textobjectbar", "ContextSensitive") is False
+                    and _lm35 is not True and _vs35 is False and _sb35 in (False, None),
+                    "A35", "Cabecera limpia (aquarius): standardbar visible; textobjectbar oculta y NO contextual",
+                    "stdV=%r txtV=%r txtCS=%r lmTxt=%r rulers=%r sidebar=%r" % (
+                        _st35("private:resource/toolbar/standardbar", "Visible"),
+                        _st35("private:resource/toolbar/textobjectbar", "Visible"),
+                        _st35("private:resource/toolbar/textobjectbar", "ContextSensitive"),
+                        _lm35, _vs35, _sb35))
+            else:
+                _aw35 = lo.leer(ctx, "/org.openoffice.Office.UI.ToolbarMode", "ActiveWriter")
+                _wa35 = lo.config(ctx, "/org.openoffice.Office.UI.ToolbarMode/Applications/Writer").getByName("Active")
+                _esp_wa = {"word": "notebookbar.ui", "word_compacto": "notebookbar_compact.ui", "clasico": "Default"}.get(_ws35.get("workspace"), "notebookbar.ui")
+                res(_wa35 == _esp_wa,
+                    "A35", "Espacio %s: ToolbarMode=%s activo (sin poda destructiva)" % (_ws35.get("workspace"), _esp_wa),
+                    "aw=%r wa=%r" % (_aw35, _wa35))
         finally:
             doc35.close(True)
 
@@ -1608,6 +1641,61 @@ def main():
                     pass
             if os.path.exists(ruta_est32):
                 os.remove(ruta_est32)
+
+        # ---------------- A50-A55: Suite UNO Powerhouse v2 (dialogos, auditor nav, snapshots, AO3/MD, geometria, TTS) ----------------
+        doc50 = lo.abrir_oculto(ctx, "private:factory/swriter")
+        try:
+            t50 = doc50.Text
+            c50 = t50.createTextCursor()
+            t50.insertString(c50, 'Ella dijo "hola mundo"...', False)
+            t50.insertControlCharacter(c50, 0, False)
+            t50.insertString(c50, "Segundo parrafo con ", False)
+            c50.CharPosture = uno.Enum("com.sun.star.awt.FontSlant", "ITALIC")
+            t50.insertString(c50, "cursiva", False)
+            c50.CharPosture = uno.Enum("com.sun.star.awt.FontSlant", "NONE")
+            t50.insertString(c50, " intacta.", False)
+
+            r50 = py_user(ctx, "pulir_dialogos_doc", doc50, "angulares")
+            txt50 = t50.getString()
+            doc50.getUndoManager().undo()
+            txt50_undo = t50.getString()
+            res("«hola mundo»…" in txt50 and '"hola mundo"...' in txt50_undo and "angulares" in r50,
+                "A50", "Powerhouse pulir_dialogos_doc (angulares) + 1 Ctrl+Z", (r50, txt50[:60]))
+
+            doc50.setModified(False)
+            r51 = py_user(ctx, "ir_a_hallazgo_doc", doc50, 1, 0, 7)
+            sel51 = doc50.getCurrentController().getViewCursor().getString()
+            res(r51 == "OK" and sel51 == "Segundo" and not doc50.isModified(),
+                "A51", "Powerhouse ir_a_hallazgo_doc navega sin modificar el documento", (r51, sel51, doc50.isModified()))
+
+            r52a = py_user(ctx, "guardar_snapshot_doc", doc50, TMP_DIR, "v1", False)
+            r52b = py_user(ctx, "guardar_snapshot_doc", doc50, TMP_DIR, "v2", False)
+            res("Snapshot guardado" in r52a and "Δ" in r52b,
+                "A52", "Powerhouse guardar_snapshot_doc crea snapshots y calcula diff", (r52a, r52b))
+
+            ao3_p = os.path.join(TMP_DIR, "powerhouse-ao3.html")
+            md_p = os.path.join(TMP_DIR, "powerhouse-clean.md")
+            r53a = py_user(ctx, "exportar_editorial_doc", doc50, "ao3_html", ao3_p)
+            r53b = py_user(ctx, "exportar_editorial_doc", doc50, "markdown", md_p)
+            ao3_txt = open(ao3_p, encoding="utf-8").read() if os.path.exists(ao3_p) else ""
+            md_txt = open(md_p, encoding="utf-8").read() if os.path.exists(md_p) else ""
+            res("<em>cursiva</em>" in ao3_txt and "style=" not in ao3_txt and "*cursiva*" in md_txt,
+                "A53", "Powerhouse exportar_editorial_doc (AO3 HTML limpio + Markdown)", (r53a, r53b))
+
+            r54 = py_user(ctx, "aplicar_geometria_pagina", doc50, "manuscrito_editorial")
+            pg54 = doc50.StyleFamilies.getByName("PageStyles").getByName("Standard")
+            res("Manuscrito" in r54 and abs(pg54.LeftMargin - 3250) <= 5,
+                "A54", "Powerhouse aplicar_geometria_pagina (Manuscrito 65-72 ch)", (r54, pg54.LeftMargin))
+
+            r55 = py_user(ctx, "leer_en_voz_toggle", doc50, True, "Prueba corta de voz.")
+            res("SIMULADO" in r55, "A55", "Powerhouse leer_en_voz_toggle(simular=True) degrada limpio", r55)
+        except Exception as e50:
+            res(False, "A50-55", "Suite UNO Powerhouse v2", repr(e50)[:200])
+        finally:
+            try:
+                doc50.close(True)
+            except Exception:
+                pass
 
     print("Resumen avanzadas: %d FAIL" % fallos)
     return fallos

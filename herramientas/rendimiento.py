@@ -336,6 +336,19 @@ def sonda_guardas():
               probar_restaurar.soffice_en(r"D:\temp\lo-pruebas\perfil\user") is False)
         check("S3i solo perfil-restaurar -> soffice_en(perfil-restaurar) en uso",
               probar_restaurar.soffice_en(r"D:\temp\lo-pruebas\perfil-restaurar") is True)
+        # 2026-12-13: ui_guard con el mismo limite de palabra que soffice_en (sin falso positivo
+        # perfil -> perfil-restaurar) y leyendo la URL codificada (%20, acentos) del UserInstallation.
+        subprocess.run = fingir("fail", cmd_restaurar)  # type: ignore[assignment]
+        check("S3j solo perfil-restaurar -> ui_guard ve el clon libre (sin falso positivo por prefijo)",
+              ui_guard.soffice_usa_perfil(clon_user)[0] is False)
+        check("S3k solo perfil-restaurar -> ui_guard ve perfil-restaurar en uso",
+              ui_guard.soffice_usa_perfil(r"D:\temp\lo-pruebas\perfil-restaurar\user")[0] is True)
+        _cmd_esp = ('CommandLine="D:\\LibreOffice\\program\\soffice.bin" '
+                    "-env:UserInstallation=file:///D:/temp/lo%20pruebas/perf%C3%ADl "
+                    "--accept=pipe,name=lorend;urp;\nProcessId=4326\n")
+        subprocess.run = fingir("fail", _cmd_esp)  # type: ignore[assignment]
+        check("S3l clon con espacio y acento (URL %20/%C3%AD) -> en uso",
+              ui_guard.soffice_usa_perfil("D:\\temp\\lo pruebas\\perf\u00edl\\user")[0] is True)
         # DEUDA B11: ProcessId primero no parte el registro (un solo proceso con su PID y comando).
         _parsed6 = _parsear_procesos(cmd_pid_primero)
         check("S6 ProcessId antes que CommandLine -> un registro (pid, cmd) entero",
@@ -405,18 +418,195 @@ def sonda_guardas():
     return len(fallos)
 
 
+UMBRAL_PALETA_HUD_MS = 100.0
+UMBRAL_UNO_ROUNDTRIP_MS = 30.0
+UMBRAL_INCREMENTAL_MS = 25.0
+
+
+def _percentil(muestras, pct):
+    if not muestras:
+        return 0.0
+    xs = sorted(muestras)
+    idx = min(len(xs) - 1, max(0, int(round((pct / 100.0) * (len(xs) - 1)))))
+    return xs[idx]
+
+
+def _medir_incremental_40k(iteraciones=30, palabras_obj=42000):
+    sys.path.insert(0, os.path.join(RAIZ, "mejoras"))
+    import herramientas_prosa as hp
+    parrafos, total_pal = hp.generar_manuscrito_sintetico(palabras_obj)
+    inc = hp.AnalizadorIncrementalProsa(ventana_eco=35, radio_ventana=2, debounce_ms=0.0)
+    idx_base = len(parrafos) // 2
+    # Calentar vecinos en caché
+    inc.analizar_parrafo_activo(parrafos, idx_base, forzar=True)
+    tiempos = []
+    for i in range(iteraciones):
+        parrafos[idx_base] = (
+            f"Revisión {i}: El faro iluminaba la costa oscura; otro faro parpadeaba lentamente "
+            f"mientras básicamente el viento del sur recorría los tablones viejos del puerto."
+        )
+        t0 = time.perf_counter()
+        inc.analizar_parrafo_activo(parrafos, idx_base, forzar=True)
+        tiempos.append((time.perf_counter() - t0) * 1000.0)
+    return {
+        "palabras": total_pal,
+        "parrafos": len(parrafos),
+        "p50": _percentil(tiempos, 50),
+        "p95": _percentil(tiempos, 95),
+        "max": max(tiempos),
+        "cache_hits": inc.cache_hits,
+    }
+
+
+def _medir_paleta_hud_en_proceso(iteraciones=10):
+    """Mide latencia real de apertura/render de PaletaComandos + HUD con Tk."""
+    import json as _j, tempfile as _tf, tkinter as _tk
+    sys.path.insert(0, os.path.join(RAIZ, "mejoras"))
+    import contador_overlay as ov
+    td = _tf.mkdtemp(prefix="rend-hud-")
+    try:
+        rj = os.path.join(td, "m.json")
+        rm = os.path.join(td, "m.txt")
+        with open(rj, "w", encoding="utf-8") as f:
+            _j.dump({
+                "palabras": 1240, "caracteres": 7100, "paginas": 5, "statusbar": True,
+                "theme": "word_gris_oscuro", "workspace": "word",
+                "palabras_sesion": 320, "palabras_hoy": 320, "meta_sesion": 500,
+            }, f)
+        with open(rm, "w", encoding="utf-8") as f:
+            f.write("palabras")
+        root = _tk.Tk()
+        p = ov.Pildora(root, os.getpid(), None, rj, rm)
+        p.hwnd_writer = None
+        p.leer_datos()
+        root.update_idletasks()
+        # Calentar 1 ciclo (construye fuentes Tk del sistema)
+        p.abrir_paleta()
+        root.update_idletasks()
+        if p.paleta:
+            p.paleta.cerrar()
+        root.update_idletasks()
+        tiempos = []
+        for _ in range(iteraciones):
+            t0 = time.perf_counter()
+            p.abrir_paleta()
+            root.update_idletasks()
+            dt = (time.perf_counter() - t0) * 1000.0
+            tiempos.append(dt)
+            if p.paleta:
+                p.paleta.cerrar()
+            root.update_idletasks()
+        p.cerrar()
+        return {"p50": _percentil(tiempos, 50), "p95": _percentil(tiempos, 95), "max": max(tiempos)}
+    finally:
+        shutil.rmtree(td, ignore_errors=True)
+
+
+def _medir_paleta_hud(iteraciones=10):
+    try:
+        return _medir_paleta_hud_en_proceso(iteraciones=iteraciones)
+    except ImportError:
+        # El Python embebido de LibreOffice no trae tkinter y antepone su carpeta en PATH:
+        # limpiar entorno de LO para resolver el Python del sistema (como hace motor_escritura._env_sin_python_de_lo).
+        env = dict(os.environ)
+        for k in ("PYTHONHOME", "PYTHONPATH", "URE_BOOTSTRAP"):
+            env.pop(k, None)
+        partes_path = [p for p in env.get("PATH", "").split(os.pathsep) if "libreoffice" not in p.lower()]
+        env["PATH"] = os.pathsep.join(partes_path)
+        py_sys = shutil.which("python", path=env["PATH"]) or shutil.which("py", path=env["PATH"])
+        if not py_sys:
+            return None
+        code = (
+            "import json, sys; sys.path.insert(0, %r); import rendimiento as r; "
+            "print(json.dumps(r._medir_paleta_hud_en_proceso(%d)))"
+        ) % (os.path.dirname(os.path.abspath(__file__)), int(iteraciones))
+        out = subprocess.check_output([py_sys, "-c", code], text=True, encoding="utf-8", timeout=45, env=env)
+        import json as _j
+        return _j.loads(out.strip().splitlines()[-1])
+
+
+def _medir_uno_roundtrip(iteraciones=30):
+    _perfiles()
+    if lo.soffice_abierto():
+        raise SystemExit("soffice.bin abierto: cierra LibreOffice antes de medir presupuestos UNO.")
+    tiempos = []
+    with lo.Sesion("clon", "lorendpres") as ctx:
+        doc = lo.escritorio(ctx).loadComponentFromURL(
+            "private:factory/swriter", "_blank", 0, (lo.pv("Hidden", True),)
+        )
+        try:
+            doc.Text.insertString(doc.Text.createTextCursor(), "Texto base para medir latencia de puente UNO.", False)
+            doc.setModified(False)
+            # Calentamiento
+            _ = int(doc.WordCount)
+            for _ in range(iteraciones):
+                t0 = time.perf_counter()
+                _ = int(doc.WordCount)
+                _ = lo.leer(ctx, "/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme")
+                tiempos.append((time.perf_counter() - t0) * 1000.0)
+        finally:
+            doc.setModified(False)
+            doc.close(True)
+    return {"p50": _percentil(tiempos, 50), "p95": _percentil(tiempos, 95), "max": max(tiempos)}
+
+
+def presupuestos(con_uno=True):
+    """Evalúa los presupuestos de latencia Powerhouse v2 (p50/p95 vs umbral)."""
+    fallos = 0
+
+    def _rep(ok, tid, nombre, m, umbral, extra=""):
+        nonlocal fallos
+        if not ok:
+            fallos += 1
+        det = "p50=%.2f ms | p95=%.2f ms | max=%.2f ms (umbral < %.0f ms)%s" % (
+            m["p50"], m["p95"], m["max"], umbral, (" | " + extra) if extra else "")
+        print("%-5s %-5s %-42s -> %s" % ("PASS" if ok else "FAIL", tid, nombre, det))
+
+    m_inc = _medir_incremental_40k(iteraciones=30, palabras_obj=42000)
+    _rep(m_inc["p95"] < UMBRAL_INCREMENTAL_MS, "P01",
+         "Analisis incremental parrafo (42k+ pal.)", m_inc, UMBRAL_INCREMENTAL_MS,
+         "pal=%d parrafos=%d hits=%d" % (m_inc["palabras"], m_inc["parrafos"], m_inc["cache_hits"]))
+
+    m_hud = _medir_paleta_hud(iteraciones=10)
+    if m_hud is not None:
+        _rep(m_hud["p95"] < UMBRAL_PALETA_HUD_MS, "P02",
+             "Apertura Paleta/HUD (Tk real)", m_hud, UMBRAL_PALETA_HUD_MS)
+    else:
+        fallos += 1
+        print("FAIL  P02   Apertura Paleta/HUD -> sin Python con tkinter disponible")
+
+    if con_uno:
+        m_uno = _medir_uno_roundtrip(iteraciones=30)
+        _rep(m_uno["p95"] < UMBRAL_UNO_ROUNDTRIP_MS, "P03",
+             "Ida y vuelta basica puente UNO (clon)", m_uno, UMBRAL_UNO_ROUNDTRIP_MS)
+    else:
+        print("OMIT  P03   Ida y vuelta basica puente UNO             -> omitida (--presupuestos-offline)")
+
+    print("presupuestos: %d FAIL" % fallos)
+    return 1 if fallos else 0
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("modo", nargs="?", choices=("arranque", "pesado", "--sonda-guardas"), default=None)
+    ap.add_argument("modo", nargs="?",
+                    choices=("arranque", "pesado", "presupuestos", "--sonda-guardas"), default=None)
     ap.add_argument("--sonda-guardas", action="store_true",
                     help="autocomprobacion F2.3 de las guardas (sin wmic/ilegible/clon-real/fallo total)")
+    ap.add_argument("--presupuestos", action="store_true",
+                    help="mide presupuestos de latencia p50/p95 (paleta/HUD, UNO, incremental 42k+)")
+    ap.add_argument("--presupuestos-offline", action="store_true",
+                    help="mide presupuestos sin LibreOffice (incremental 42k+ y paleta/HUD)")
     ap.add_argument("--vueltas", type=int, default=4)
     ap.add_argument("--doc", default=r"D:\temp\lo-pruebas\docs\tesis-copia.docx")
     a = ap.parse_args()
     if a.sonda_guardas or a.modo == "--sonda-guardas":
         return sonda_guardas()
+    if a.presupuestos_offline:
+        return presupuestos(con_uno=False)
+    if a.presupuestos or a.modo == "presupuestos":
+        return presupuestos(con_uno=True)
     if a.modo is None:
-        ap.error("falta el modo: arranque | pesado (o --sonda-guardas)")
+        ap.error("falta el modo: arranque | pesado | presupuestos (o --sonda-guardas)")
     _perfiles()  # SystemExit claro si faltan uno/lo (Python del sistema solo puede correr la sonda)
     return arranque(a.vueltas) if a.modo == "arranque" else pesado(a.doc)
 

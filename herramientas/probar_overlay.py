@@ -30,6 +30,12 @@ O19  Dueno por GW_OWNER: dialogo con clase SALFRAME y titulo de Writer excluido 
      GetWindow/GetForegroundWindow con restype HWND (sin truncar en 64 bits).
 O20  Variantes de titulo: sin titulo ("Sin titulo 1 - ..."), exacto "LibreOffice Writer" y
      "(solo lectura) - LibreOffice Writer" valen; titulo vacio se excluye (seguro: ocultar, no adivinar).
+O29  leer_datos: si el JSON esta a medio sustituir (lectura falla) no se da por leido; el
+     siguiente tick lo reintenta aunque el mtime no cambie (antes quedaba la cifra vieja).
+O30  Motor: si Windows bloquea un instante el contador.json (la pildora lo esta leyendo),
+     os.replace se reintenta; si sigue bloqueado no deja .tmp huerfanos.
+O31  Motor: la nota exportada a la boveda tambien aguanta un bloqueo breve (Obsidian indexando);
+     si persiste, avisa con error y deja la nota anterior intacta, sin .tmp.
 O28  Motor (FINALFIX): disposing del contador no reentra al UNO del documento (0 removes,
      marca _cerrado, limpia el estado solo si es el listener vigente, termina la pildora
      externa); la ruta normal detener_contador()->cerrar() quita los listeners 1 sola vez.
@@ -552,18 +558,385 @@ def main():
         if _motor28 is not None and _cont_estado_previo28 is not None:
             _motor28._CONTADOR_ESTADO.update(_cont_estado_previo28)
 
-    # O13: matriz visible (guardada por idle; nunca roba el foco)
+    # O29: lectura fallida del JSON (os.replace en curso / archivo a medias) se reintenta
+    try:
+        import json as _json29
+        import types as _types29
+        _dir29 = tempfile.mkdtemp(prefix="o29-")
+        _ruta29 = os.path.join(_dir29, "contador.json")
+        with open(_ruta29, "w", encoding="utf-8") as _f:
+            _f.write('{"palabras": 1')  # truncado: json.load falla
+        _st29 = _types29.SimpleNamespace(ruta_json=_ruta29, ultimo_mtime=None, datos=None,
+                                         refrescos=0)
+        _st29.refrescar_texto = lambda: setattr(_st29, "refrescos", _st29.refrescos + 1)
+        ov.Pildora.leer_datos(_st29)
+        _falla_ok = _st29.datos is None and _st29.refrescos == 0
+        _mt29 = os.path.getmtime(_ruta29)
+        with open(_ruta29, "w", encoding="utf-8") as _f:
+            _json29.dump({"palabras": 42}, _f)
+        os.utime(_ruta29, (_mt29, _mt29))  # mismo mtime: el caso que antes se perdia
+        ov.Pildora.leer_datos(_st29)
+        _reint_ok = (_st29.datos or {}).get("palabras") == 42 and _st29.refrescos == 1
+        ov.Pildora.leer_datos(_st29)
+        _quieto_ok = _st29.refrescos == 1  # sin cambios: no vuelve a refrescar
+        res(_falla_ok and _reint_ok and _quieto_ok, "O29",
+            "JSON a medias: no se da por leido y el siguiente tick lo reintenta",
+            "falla=%r reintento=%r quieto=%r datos=%r" % (_falla_ok, _reint_ok, _quieto_ok,
+                                                          _st29.datos))
+    except Exception as _e29:
+        res(False, "O29", "JSON a medias: reintento", repr(_e29)[:200])
+
+    # O30: sustitucion atomica del contador con reintentos ante PermissionError (Windows)
+    try:
+        import motor_escritura as _motor30
+        _dir30 = tempfile.mkdtemp(prefix="o30-")
+        _dest30 = os.path.join(_dir30, "contador.json")
+        with open(_dest30, "w", encoding="utf-8") as _f:
+            _f.write("viejo")
+        _real_replace30 = os.replace
+        _fallos30 = {"n": 0}
+
+        def _replace_bloqueado30(src, dst, n_fallos):
+            if _fallos30["n"] < n_fallos:
+                _fallos30["n"] += 1
+                raise PermissionError(13, "acceso denegado (lector abierto)")
+            return _real_replace30(src, dst)
+
+        # a) 2 bloqueos breves: se sustituye igual
+        _tmp30a = _dest30 + ".a.tmp"
+        with open(_tmp30a, "w", encoding="utf-8") as _f:
+            _f.write("nuevo")
+        _motor30.os.replace = lambda s_, d_: _replace_bloqueado30(s_, d_, 2)
+        try:
+            _ok_a = _motor30._reemplazar_con_reintentos(_tmp30a, _dest30, espera=0.001)
+        finally:
+            _motor30.os.replace = _real_replace30
+        with open(_dest30, encoding="utf-8") as _f:
+            _cont_a = _f.read()
+        _a_ok = _ok_a is True and _cont_a == "nuevo" and not os.path.exists(_tmp30a)
+        # b) bloqueo persistente: devuelve False, no deja .tmp y el destino queda intacto
+        _fallos30["n"] = 0
+        _tmp30b = _dest30 + ".b.tmp"
+        with open(_tmp30b, "w", encoding="utf-8") as _f:
+            _f.write("otro")
+        _motor30.os.replace = lambda s_, d_: _replace_bloqueado30(s_, d_, 10 ** 6)
+        try:
+            _ok_b = _motor30._reemplazar_con_reintentos(_tmp30b, _dest30, espera=0.001)
+        finally:
+            _motor30.os.replace = _real_replace30
+        with open(_dest30, encoding="utf-8") as _f:
+            _cont_b = _f.read()
+        _b_ok = _ok_b is False and _cont_b == "nuevo" and not os.path.exists(_tmp30b)
+        res(_a_ok and _b_ok, "O30",
+            "contador.json: reintenta si esta bloqueado y no deja .tmp huerfanos",
+            "a=%r b=%r" % (_a_ok, _b_ok))
+    except Exception as _e30:
+        res(False, "O30", "contador.json: reintentos de os.replace", repr(_e30)[:200])
+
+    # O31: _escribir_atomico (nota de la boveda) con bloqueo breve y persistente
+    try:
+        import motor_escritura as _motor31
+        _dir31 = tempfile.mkdtemp(prefix="o31-")
+        _nota31 = os.path.join(_dir31, "nota.md")
+        with open(_nota31, "w", encoding="utf-8") as _f:
+            _f.write("anterior")
+        _real31 = os.replace
+        _n31 = {"n": 0, "max": 2}
+
+        def _bloq31(src, dst):
+            if _n31["n"] < _n31["max"]:
+                _n31["n"] += 1
+                raise PermissionError(13, "Obsidian la tiene abierta")
+            return _real31(src, dst)
+
+        _motor31.os.replace = _bloq31
+        try:
+            _motor31._escribir_atomico(_nota31, "nueva")
+            with open(_nota31, encoding="utf-8") as _f:
+                _a31 = _f.read() == "nueva"
+            _n31["n"], _n31["max"] = 0, 10 ** 6
+            _err31 = False
+            try:
+                _motor31._escribir_atomico(_nota31, "otra")
+            except OSError:
+                _err31 = True
+        finally:
+            _motor31.os.replace = _real31
+        with open(_nota31, encoding="utf-8") as _f:
+            _b31 = _err31 and _f.read() == "nueva"
+        _sin_tmp31 = [x for x in os.listdir(_dir31) if x.endswith(".tmp")] == []
+        res(_a31 and _b31 and _sin_tmp31, "O31",
+            "nota de la boveda: aguanta bloqueo breve; si persiste da error sin tocar la anterior",
+            "breve=%r persistente=%r sin_tmp=%r" % (_a31, _b31, _sin_tmp31))
+    except Exception as _e31:
+        res(False, "O31", "nota de la boveda con bloqueo", repr(_e31)[:200])
+
+    # O32: fallback WordCount=0 / CharacterCount=0 desde doc.Text.getString()
+    try:
+        import json as _json_mod32
+        import shutil as _shutil32
+        import motor_escritura as _motor32
+        _dir32 = tempfile.mkdtemp(prefix="o32-")
+        _json32 = os.path.join(_dir32, "contador.json")
+        _met32 = os.path.join(_dir32, "metrica.txt")
+        with open(_met32, "w", encoding="utf-8") as _f:
+            _f.write("palabras")
+
+        class _TextoFake32:
+            def getString(self):
+                return "Hola mundo cruel"
+
+        class _DocFake32:
+            WordCount = 0
+            CharacterCount = 0
+            Text = _TextoFake32()
+
+            def getCurrentController(self):
+                return None
+
+        _esc32 = _motor32._EscuchaContador(_DocFake32(), _json32, _met32)
+        _esc32._emitir()
+        with open(_json32, encoding="utf-8") as _f:
+            _d32 = _json_mod32.load(_f)
+        _shutil32.rmtree(_dir32, ignore_errors=True)
+        res(_d32.get("palabras") == 3 and _d32.get("caracteres") == 16, "O32",
+            "WordCount/CharacterCount en 0 usa fallback desde doc.Text",
+            "datos=%r" % _d32)
+    except Exception as _e32:
+        res(False, "O32", "WordCount=0 fallback", repr(_e32)[:200])
+
+    # O33: estetica DWM (COLORREF + degradacion silenciosa en Windows 10 sin log)
+    try:
+        import shutil as _shutil33
+        _cref33 = ov._hex_a_colorref("#2E5361")
+        ov._aplicar_estetica_dwm(0, "#2E5361")
+        _dir33 = tempfile.mkdtemp(prefix="o33-")
+        _log33 = os.path.join(_dir33, "dwm.log")
+        _orig_log33 = ov.LOG_RUTA
+        ov.LOG_RUTA = _log33
+        try:
+            _atrs33 = []
+
+            class _DwmWin10:
+                def DwmSetWindowAttribute(self, _h, attr, _pv, _cb):
+                    _atrs33.append(getattr(attr, "value", attr))
+                    return 0x80070057  # E_INVALIDARG en Windows 10
+
+            class _DwmRoto:
+                def DwmSetWindowAttribute(self, *_a):
+                    raise OSError("dwmapi no disponible")
+
+            ov._aplicar_estetica_dwm(12345, "#2E5361", _dwm=_DwmWin10())
+            ov._aplicar_estetica_dwm(12345, "#2E5361", _dwm=_DwmRoto())
+            _sin_log33 = (not os.path.exists(_log33)) or os.path.getsize(_log33) == 0
+        finally:
+            ov.LOG_RUTA = _orig_log33
+            _shutil33.rmtree(_dir33, ignore_errors=True)
+        res(_cref33 == 0x0061532E and _atrs33 == [33, 34] and _sin_log33, "O33",
+            "_hex_a_colorref y _aplicar_estetica_dwm degradan en silencio en Win10 sin escribir log",
+            "cref=0x%08X atrs=%r sin_log=%r" % (_cref33 or 0, _atrs33, _sin_log33))
+    except Exception as _e33:
+        res(False, "O33", "estetica DWM overlay", repr(_e33)[:200])
+
+    # O34: normalizar_tipografia_doc abre UndoContext solo si hay cambios reales
+    try:
+        import motor_escritura as _motor34
+
+        class _UndoFake34:
+            def __init__(self):
+                self.enter = 0
+                self.leave = 0
+
+            def enterUndoContext(self, _t):
+                self.enter += 1
+
+            def leaveUndoContext(self):
+                self.leave += 1
+
+        class _ParrafoFake34:
+            def __init__(self, txt):
+                self._txt = txt
+                self.ParaStyleName = "Text body"
+                self.CharFontName = "Segoe UI"
+
+            def supportsService(self, s):
+                return s == "com.sun.star.text.Paragraph"
+
+            def getString(self):
+                return self._txt
+
+            def setString(self, nuevo):
+                self._txt = nuevo
+
+            def getText(self):
+                return self
+
+            def createTextCursorByRange(self, _r):
+                class _Cur:
+                    def goRight(self, *_a):
+                        pass
+
+                    def setString(self, _s):
+                        pass
+
+                return _Cur()
+
+            def getStart(self):
+                return 0
+
+        class _EnumFake34:
+            def __init__(self, items):
+                self._items = list(items)
+                self._i = 0
+
+            def hasMoreElements(self):
+                return self._i < len(self._items)
+
+            def nextElement(self):
+                el = self._items[self._i]
+                self._i += 1
+                return el
+
+        class _TextFake34:
+            def __init__(self, txt):
+                self._p = _ParrafoFake34(txt)
+
+            def createEnumeration(self):
+                return _EnumFake34([self._p])
+
+        class _DocFake34:
+            def __init__(self, txt):
+                self.Text = _TextFake34(txt)
+                self._um = _UndoFake34()
+
+            def getUndoManager(self):
+                return self._um
+
+            def getTextTables(self):
+                return type("_T", (), {"getCount": lambda s: 0})()
+
+            def getFootnotes(self):
+                return type("_F", (), {"getCount": lambda s: 0})()
+
+        _d_limpio = _DocFake34("Texto limpio sin cambios.")
+        _motor34.normalizar_tipografia_doc(_d_limpio)
+        _d_sucio = _DocFake34("- Hola mundo  cruel.")
+        _motor34.normalizar_tipografia_doc(_d_sucio)
+        ok34 = (_d_limpio._um.enter == 0 and _d_limpio._um.leave == 0
+                and _d_sucio._um.enter == 1 and _d_sucio._um.leave == 1)
+        res(ok34, "O34",
+            "normalizar_tipografia_doc: UndoContext perezoso (0/0 sin cambios, 1/1 con cambios)",
+            "limpio=%d/%d sucio=%d/%d" % (_d_limpio._um.enter, _d_limpio._um.leave,
+                                          _d_sucio._um.enter, _d_sucio._um.leave))
+    except Exception as _e34:
+        res(False, "O34", "UndoContext perezoso en normalizar_tipografia_doc", repr(_e34)[:200])
+
+    # O13: matriz visible real y autocontenida (verifica z-order TOPMOST, NOACTIVATE, DPI y foco)
     if a.visible:
-        idle = libre_idle_segundos()
-        if idle is None or idle < 300:
-            res_omitido("O13", "matriz visible PENDIENTE para F3.4 (usuario activo)",
-                        "idle=%ss < 300s; no se lanzo ni enfoco ninguna ventana" % idle)
-        else:
-            # Elegible: enumerate sin enfocar (PrintWindow/EnumWindows no roban foco).
-            # La matriz completa (dos Writer, Calc, Alt+Tab, clic, cierre) queda en F3.4:
-            # aqui solo se constata que no hay candidato sobre un proceso sin Writer.
-            res_omitido("O13", "matriz visible completa PENDIENTE para F3.4",
-                        "idle>=300s pero la matriz GUI no se fuerza en esta tarea")
+        try:
+            import ctypes as _ct13
+            from ctypes import wintypes as _wt13
+            import json as _j13
+            import shutil as _sh13
+            import tempfile as _tf13
+            import time as _tm13
+            import tkinter as _tk13
+
+            _u13 = _ct13.windll.user32
+            _u13.GetForegroundWindow.restype = _wt13.HWND
+            _u13.GetParent.restype = _wt13.HWND
+            _u13.GetParent.argtypes = [_wt13.HWND]
+
+            _td13 = _tf13.mkdtemp(prefix="o13-vis-")
+            try:
+                _rj13 = os.path.join(_td13, "m.json")
+                _rm13 = os.path.join(_td13, "m.txt")
+                with open(_rj13, "w", encoding="utf-8") as _f13:
+                    _j13.dump({
+                        "palabras": 321, "caracteres": 1800, "paginas": 2,
+                        "statusbar": True, "theme": "word_gris_oscuro",
+                        "workspace": "word", "palabras_sesion": 40,
+                        "palabras_hoy": 40, "meta_sesion": 500,
+                    }, _f13)
+                with open(_rm13, "w", encoding="utf-8") as _f13:
+                    _f13.write("palabras")
+
+                _host13 = _tk13.Tk()
+                _host13.title("O13Host - LibreOffice Writer")
+                _host13.geometry("640x420+80+80")
+                _host13.update()
+
+                def _raiz13(w):
+                    h = w.winfo_id()
+                    while True:
+                        p = _u13.GetParent(h)
+                        if not p:
+                            return h
+                        h = p
+
+                _h_host13 = _raiz13(_host13)
+                _sub13 = _tk13.Toplevel(_host13)
+                _p13 = ov.Pildora(_sub13, os.getpid(), None, _rj13, _rm13)
+                _p13.hwnd_writer = _h_host13
+                _p13.sin_activate()
+                _sub13.deiconify()
+                _p13.sin_activate()
+                _p13.leer_datos()
+                _p13.colocar()
+                _host13.update()
+                _h_hud13 = _p13._hwnd_raiz()
+                _ex13 = int(_u13.GetWindowLongW(_h_hud13, -20))
+                _top13 = bool(_ex13 & 0x00000008)
+                _noact13 = bool(_ex13 & 0x08000000)
+                _vis13 = bool(_u13.IsWindowVisible(_h_hud13))
+                _rc13 = _wt13.RECT()
+                _u13.GetWindowRect(_h_hud13, _ct13.byref(_rc13))
+                _fg_antes = int(_u13.GetForegroundWindow() or 0)
+
+                # Expandir y cerrar menu desplegable sin robar foco al host ni al escritorio
+                _p13.alternar_menu()
+                _host13.update()
+                _rc_open13 = _wt13.RECT()
+                _u13.GetWindowRect(_h_hud13, _ct13.byref(_rc_open13))
+                _fg_open = int(_u13.GetForegroundWindow() or 0)
+                _p13.alternar_menu()
+                _host13.update()
+
+                # PaletaComandos: abrir, filtrar fuzzy y cerrar limpiamente
+                _p13.abrir_paleta()
+                _host13.update()
+                _pal_ok13 = _p13.paleta is not None and bool(_p13.paleta.hwnd_top())
+                if _p13.paleta is not None:
+                    _p13.paleta.var_q.set("auditor")
+                    _host13.update()
+                    _pal_ok13 = _pal_ok13 and len(_p13.paleta.resultados) >= 1
+                    _p13.paleta.cerrar()
+                    _host13.update()
+
+                _dpi13 = 96
+                try:
+                    _dpi13 = int(_u13.GetDpiForSystem())
+                except Exception:
+                    pass
+                _p13.cerrar()
+                _host13.destroy()
+
+                _ok13 = (
+                    _vis13 and _top13 and _noact13
+                    and (_rc_open13.bottom - _rc_open13.top) > (_rc13.bottom - _rc13.top) + 100
+                    and _fg_open != _h_hud13
+                    and _pal_ok13
+                )
+                res(_ok13, "O13",
+                    "matriz visible (--visible): TOPMOST, NOACTIVATE, menu desplegable, paleta y DPI=%d sin robar foco" % _dpi13,
+                    "vis=%s top=%s noact=%s h=%d->%d fg_robo=%s pal=%s" % (
+                        _vis13, _top13, _noact13,
+                        _rc13.bottom - _rc13.top, _rc_open13.bottom - _rc_open13.top,
+                        _fg_open == _h_hud13, _pal_ok13))
+            finally:
+                _sh13.rmtree(_td13, ignore_errors=True)
+        except Exception as _e13:
+            res(False, "O13", "matriz visible (--visible)", repr(_e13)[:200])
     else:
         res_omitido("O13", "matriz visible no pedida (--visible)")
 

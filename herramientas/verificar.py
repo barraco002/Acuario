@@ -51,6 +51,7 @@ ATAJOS = [  # tabla de T4.8 + atajos literarios v3 (D, A, E) + contador (C, F2.2
     ("V47", "A", S | C | A, "AnalizarProsa"),
     ("V48", "E", S | C | A, "InsertarSeparadorEscena"),
     ("V49", "C", S | C | A, "AlternarContador"),
+    ("V54", "A", C | A, "AbrirPaletaComandos"),
 ]
 # F3.3: el menu Escritura es un ARBOL (ui_manifest.json: menubar_arbol). V45 aplana ese arbol
 # (sin el duplicado historico de AlternarContador: viene una sola vez, en Document~o) y exige
@@ -209,26 +210,50 @@ def main():
 
 
 def verificar(ctx, a, gate, user, xcu):
+    sys.path.insert(0, os.path.join(PROYECTO, "mejoras"))
+    import ui_guard as _ug_v  # noqa: E402
+    import estudio_temas as _et_v  # noqa: E402
+    _ws_v = _ug_v.cargar_estado_workspace(user)
+    _tema_v = _et_v.resolver_tema(_ws_v.get("theme", "word_gris_oscuro"))
+    _ws_activo = _ws_v.get("workspace", "word")
+
     # V01 version: 26.8.x es la build comprobada en esta maquina (F2.2); otra version = AVISO
     ver = lo.leer(ctx, "/org.openoffice.Setup/Product", "ooSetupVersionAboutBox")
     es_268 = bool(re.match(r"^26\.8(\.|$)", ver or ""))
     res("PASS" if es_268 else "AVISO", "V01", "LibreOffice %s" % ver,
         "" if es_268 else "version distinta de la build comprobada (26.8.x): vuelve a resolver las rutas con esquema.py")
 
-    # V03 tema
-    esperado = [
-        ("/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme", ESQUEMA_AQ),
-        ("/org.openoffice.Office.Common/Appearance", "LibreOfficeTheme", 1),
-        ("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance", 2),
-        ("/org.openoffice.Office.Common/Appearance", "UseOnlyWhiteDocBackground", False),
-        ("/org.openoffice.Office.Common/Misc", "SymbolStyle", "sifr_dark_svg"),
-    ]
+    # V03 tema y espacio de trabajo
+    if _ws_v.get("_implicito"):
+        esperado = [
+            ("/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme", ESQUEMA_AQ),
+            ("/org.openoffice.Office.Common/Appearance", "LibreOfficeTheme", 1),
+            ("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance", 2),
+            ("/org.openoffice.Office.Common/Appearance", "UseOnlyWhiteDocBackground", False),
+            ("/org.openoffice.Office.Common/Misc", "SymbolStyle", "sifr_dark_svg"),
+        ]
+        _desc_v03 = "Tema %s activo (esquema, apariencia, iconos)" % ESQUEMA_AQ
+    else:
+        esperado = [
+            ("/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme", _tema_v["scheme_name"]),
+            ("/org.openoffice.Office.Common/Appearance", "LibreOfficeTheme", int(_tema_v.get("libreoffice_theme", 1))),
+            ("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance", int(_tema_v.get("application_appearance", 2))),
+            ("/org.openoffice.Office.Common/Appearance", "UseOnlyWhiteDocBackground", bool(_tema_v.get("use_only_white_doc", False))),
+            ("/org.openoffice.Office.Common/Misc", "SymbolStyle", _tema_v.get("symbol_style", "colibre_dark_svg")),
+        ]
+        if _ws_activo == "word":
+            esperado.append(("/org.openoffice.Office.UI.ToolbarMode", "ActiveWriter", "notebookbar.ui"))
+            esperado.append(("/org.openoffice.Office.UI.ToolbarMode/Applications/Writer", "Active", "notebookbar.ui"))
+        elif _ws_activo == "word_compacto":
+            esperado.append(("/org.openoffice.Office.UI.ToolbarMode", "ActiveWriter", "notebookbar_compact.ui"))
+            esperado.append(("/org.openoffice.Office.UI.ToolbarMode/Applications/Writer", "Active", "notebookbar_compact.ui"))
+        _desc_v03 = "Espacio %s + tema %s activos (esquema, apariencia, iconos, ToolbarMode)" % (_ws_activo, _tema_v["scheme_name"])
     malos = []
     for ruta, prop, valor in esperado:
         v = lo.leer(ctx, ruta, prop)
         if v != valor:
-            malos.append("%s=%r" % (prop, v))
-    ok(not malos, "V03", "Tema %s activo (esquema, apariencia, iconos)" % ESQUEMA_AQ, ", ".join(malos))
+            malos.append("%s=%r (esp=%r)" % (prop, v, valor))
+    ok(not malos, "V03", _desc_v03, ", ".join(malos))
 
     # V04 plantilla por defecto
     fab = lo.config(ctx, "/org.openoffice.Setup/Office/Factories").getByName(MODULO)
@@ -452,7 +477,7 @@ def verificar(ctx, a, gate, user, xcu):
             repet45 = sorted({x for x in mns45 if mns45.count(x) > 1})
             if repet45:
                 detalle.append("mnemotecnicos ~ duplicados en nivel %r: %s" % (r45, ", ".join(repet45)))
-    if gate_dice(gate, "G8"):
+    if _ws_activo == "aquarius" and gate_dice(gate, "G8"):
         _ruta_std45 = os.path.join(user, "config", "soffice.cfg", "modules", "swriter", "toolbar", "standardbar.xml")
         if not os.path.exists(_ruta_std45):
             detalle.append("falta la barra estandar podada (G8)")
@@ -462,7 +487,11 @@ def verificar(ctx, a, gate, user, xcu):
                          if ("Escritura.Escritura." + m) not in _xml45]
             if _faltan45:
                 detalle.append("la barra estandar podada no trae: " + ", ".join(_faltan45))
-    ok(not detalle, "V45", "Menu Escritura completo%s" % (" y barra estandar podada" if gate_dice(gate, "G8") else ""),
+    elif _ws_activo != "aquarius":
+        _ruta_std45 = os.path.join(user, "config", "soffice.cfg", "modules", "swriter", "toolbar", "standardbar.xml")
+        if _ug_v.es_standardbar_podada(_ruta_std45, _MANIFEST):
+            detalle.append("barra podada de Aquarius presente en espacio %s" % _ws_activo)
+    ok(not detalle, "V45", "Menu Escritura completo%s" % (" y barra estandar podada" if (_ws_activo == "aquarius" and gate_dice(gate, "G8")) else " (espacio %s)" % _ws_activo),
        "; ".join(detalle))
 
     # V81 el motor Python instalado es exactamente el fuente del proyecto
@@ -575,25 +604,31 @@ def verificar(ctx, a, gate, user, xcu):
         _huella90 = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
         _ok90 = True
         _det90 = []
-        for _f90 in ("ui_guard.py", "ui_manifest.json", "aquarius_theme.json"):
+        for _f90 in ("ui_guard.py", "ui_manifest.json", "aquarius_theme.json",
+                     "herramientas_prosa.py", "estudio_temas.py", "auditor_prosa_ui.py"):
             _r90 = os.path.join(user, "Scripts", "python", _f90)
             _s90 = os.path.join(PROYECTO, "mejoras", _f90)
             if not os.path.exists(_r90) or _huella90(_r90) != _huella90(_s90):
                 _ok90 = False
                 _det90.append("%s difiere o falta" % _f90)
-        ok(_ok90, "V90", "ui_guard.py, ui_manifest.json y aquarius_theme.json instalados coinciden con el fuente",
+        ok(_ok90, "V90", "Modulos Powerhouse y manifiestos instalados coinciden con el fuente",
            "; ".join(_det90))
     except Exception as e:
-        res("FAIL", "V90", "ui_guard.py, ui_manifest.json y aquarius_theme.json instalados coinciden con el fuente", e)
+        res("FAIL", "V90", "Modulos Powerhouse y manifiestos instalados coinciden con el fuente", e)
 
-    # V91 (F3.1): un solo nodo de esquema AQUARIUS en el XCU y cada Color decimal == JSON
+    # V91 (F3.1 + Powerhouse): esquema activo + esquemas rescatados AQUARIUS/Dark Castle preservados en XCU
     try:
         _x91 = open(xcu, encoding="utf-8", errors="replace").read()
-        _mal91 = _paleta_mal_desde_xcu(_x91, ESQUEMA_AQ, TEMA_AQ["palette"])
-        ok(not _mal91, "V91", "XCU: un solo nodo %s y paleta decimal == aquarius_theme.json" % ESQUEMA_AQ,
+        _esq_check = ESQUEMA_AQ if _ws_v.get("_implicito") else _tema_v["scheme_name"]
+        _pal_check = TEMA_AQ["palette"] if _ws_v.get("_implicito") else _tema_v["palette"]
+        _mal91 = _paleta_mal_desde_xcu(_x91, _esq_check, _pal_check)
+        _mal_aq = _paleta_mal_desde_xcu(_x91, ESQUEMA_AQ, TEMA_AQ["palette"])
+        if _mal_aq:
+            _mal91.extend("rescatado:" + m for m in _mal_aq[:2])
+        ok(not _mal91, "V91", "XCU: esquema activo %s == JSON y AQUARIUS preservado" % _esq_check,
            "; ".join(_mal91[:6]))
     except Exception as e:
-        res("FAIL", "V91", "XCU: un solo nodo %s y paleta decimal == JSON" % ESQUEMA_AQ, e)
+        res("FAIL", "V91", "XCU: esquema activo == JSON y AQUARIUS preservado", e)
 
     # V92 (F3.1): estilos de la plantilla por defecto == template_styles del JSON
     try:

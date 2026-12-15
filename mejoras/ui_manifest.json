@@ -79,8 +79,20 @@
       "label": "Re~visión",
       "items": [
         {
+          "macro": "AbrirAuditorProsa",
+          "label": "Abrir ~auditor de prosa…"
+        },
+        {
+          "macro": "PulirDialogosConfigurable",
+          "label": "Pulir ~diálogos (— / «» / “”)"
+        },
+        {
+          "macro": "GuardarSnapshotDoc",
+          "label": "Guardar ~snapshot y diff…"
+        },
+        {
           "macro": "LeerEnVoz",
-          "label": "Leer en voz alta (selección o párrafo)"
+          "label": "Leer en voz alta (Play / Stop)"
         },
         {
           "macro": "CortarADescartes",
@@ -138,6 +150,10 @@
           "label": "~Abrir nota de Obsidian…"
         },
         {
+          "macro": "ExportarLimpioEditorial",
+          "label": "Exportar ~limpio (AO3 / MD / DOCX)…"
+        },
+        {
           "macro": "ExportarPDFParaImprimir",
           "label": "PDF limpio para imprimir"
         },
@@ -178,6 +194,14 @@
       "submenu": "vnd.openoffice.org:CustomSubmenuEscrituraAquarius",
       "label": "A~QUARIUS",
       "items": [
+        {
+          "macro": "AbrirPaletaComandos",
+          "label": "~Paleta de comandos (Ctrl+Alt+A)"
+        },
+        {
+          "macro": "AbrirEstudioVisual",
+          "label": "~Estudio visual y página…"
+        },
         {
           "macro": "AlternarTema",
           "label": "Tema claro u ~oscuro"

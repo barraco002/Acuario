@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<oor:items xmlns:oor="http://openoffice.org/2001/registry" xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
+  <item oor:path="/org.openoffice.Office.Common/Misc"><prop oor:name="SymbolStyle" oor:op="fuse"><value>colibre_svg</value></prop></item>
+  <item oor:path="/org.openoffice.Office.UI/ColorScheme"><prop oor:name="CurrentColorScheme" oor:op="fuse"><value>AQUARIUS</value></prop></item>
+  <item oor:path="/org.openoffice.Office.UI/ColorScheme/ColorSchemes"><node oor:name="AQUARIUS" oor:op="replace"><node oor:name="DocColor"><prop oor:name="Color" oor:op="fuse"><value>857115</value></prop></node><node oor:name="AppBackground"><prop oor:name="Color" oor:op="fuse"><value>857115</value></prop></node><node oor:name="FontColor"><prop oor:name="Color" oor:op="fuse"><value>14214888</value></prop></node></node></item>
+  <item oor:path="/org.openoffice.Office.UI/ColorScheme/ColorSchemes"><node oor:name="Dark Castle" oor:op="replace"><node oor:name="DocColor"><prop oor:name="Color" oor:op="fuse"><value>1315862</value></prop></node><node oor:name="AppBackground"><prop oor:name="Color" oor:op="fuse"><value>1315862</value></prop></node><node oor:name="FontColor"><prop oor:name="Color" oor:op="fuse"><value>16766336</value></prop></node></node></item>
+  <item oor:path="/org.openoffice.Setup/Office/Factories/org.openoffice.Setup:Factory['com.sun.star.text.TextDocument']"><prop oor:name="ooSetupFactoryTemplateFile" oor:op="fuse"><value>$(user)/template/AQUARIUS.ott</value></prop></item>
+</oor:items>

@@ -6,20 +6,28 @@
 #       [--gate datos\gate.json] [--barra] [--forzar] [--desinstalar]
 import argparse, json, os, shutil, sys
 import xml.etree.ElementTree as ET
-import uno
-from com.sun.star.awt import KeyEvent
+try:
+    import uno
+    from com.sun.star.awt import KeyEvent
+except Exception:
+    uno = None
+    KeyEvent = None
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
 PROYECTO = os.path.dirname(AQUI)
 sys.path.insert(0, AQUI)
 sys.path.insert(0, os.path.join(PROYECTO, "herramientas"))
-import lo  # noqa: E402
+try:
+    import lo  # noqa: E402
+except Exception:
+    lo = None
 # F2.2: la barra podada se genera desde ui_manifest.json via ui_guard, importado desde mejoras\
 # (fuente junto a este instalador), NO desde la copia en Scripts\python del perfil: esa copia la
 # escribe instalar_motor_py mas abajo, asi que importarla aqui usaria una version posiblemente
 # vieja hasta ese copiado. La fuente en mejoras es la autoridad y siempre esta presente al
 # ejecutar el instalador.
 import ui_guard  # noqa: E402
+import respaldos_aquarius  # noqa: E402
 
 try:
     sys.stdout.reconfigure(encoding="utf-8", errors="replace")
@@ -34,7 +42,7 @@ VENTANAS = "/org.openoffice.Office.UI.WriterWindowState/UIElements/States"
 MOTOR_PY = "motor_escritura.py"
 S, C, A = 1, 2, 4  # Shift, Ctrl (MOD1), Alt (MOD2)
 
-ATAJOS = [  # 8 originales de T4.8 + 3 nuevos de edicion literaria (D, A, E: verificados libres en Writer y global)
+ATAJOS = [  # 8 originales de T4.8 + 3 literarios + contador + Paleta Powerhouse (Ctrl+Alt+A)
     ("ModoConcentracion", "F", S | C | A),
     ("SprintDeEscritura", "S", S | C | A),
     ("ExportarAObsidian", "M", S | C | A),
@@ -47,14 +55,12 @@ ATAJOS = [  # 8 originales de T4.8 + 3 nuevos de edicion literaria (D, A, E: ver
     ("AnalizarProsa", "A", S | C | A),
     ("InsertarSeparadorEscena", "E", S | C | A),
     ("AlternarContador", "C", S | C | A),
+    ("AbrirPaletaComandos", "A", C | A),
 ]
 
 
 def entradas_menu(g7):
-    # F3.3: arbol agrupado (espejo de ui_manifest.json: menubar_arbol). Nivel 1 = 6 diarias
-    # directas + submenus; ("_submenu", id, label, hijos) anida; None = separador (nunca
-    # primero/ultimo/duplicado en un popup). Unico cambio de texto: VerificarRepararUI a
-    # AQUARIUS (las URLs Basic no se renombran).
+    # F3.3 + Powerhouse v2: arbol agrupado (espejo de ui_manifest.json: menubar_arbol).
     plantillas = [("NuevoTrabajoAPA", "~Nuevo trabajo APA 7…")]
     if "a" in g7:
         plantillas.append(("NuevoManuscrito", "Nuevo manus~crito literario…"))
@@ -74,7 +80,10 @@ def entradas_menu(g7):
             ("AbrirPanelEstadisticasCalc", "Abrir panel de estadísticas en Calc"),
         ]),
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraRevision", "Re~visión", [
-            ("LeerEnVoz", "Leer en voz alta (selección o párrafo)"),
+            ("AbrirAuditorProsa", "Abrir ~auditor de prosa…"),
+            ("PulirDialogosConfigurable", "Pulir ~diálogos (— / «» / “”)"),
+            ("GuardarSnapshotDoc", "Guardar ~snapshot y diff…"),
+            ("LeerEnVoz", "Leer en voz alta (Play / Stop)"),
             ("CortarADescartes", "Cortar a descartes (Scrapbook)"),
             ("RestablecerTintaAutomatica", "Restablecer ~tinta automática"),
             ("RevisarTesisUNFV", "Revisar tesis UNFV (~gate del asesor)…"),
@@ -90,6 +99,7 @@ def entradas_menu(g7):
         ]),
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraExportar", "~Exportar", [
             ("AbrirNotaDeObsidian", "~Abrir nota de Obsidian…"),
+            ("ExportarLimpioEditorial", "Exportar ~limpio (AO3 / MD / DOCX)…"),
             ("ExportarPDFParaImprimir", "PDF limpio para imprimir"),
             ("ExportarManuscrito", "PDF manuscrito para enviar"),
             ("ExportarAEPUB", "Exportar a EPU~B (Lunaria / Calibre)…"),
@@ -97,6 +107,8 @@ def entradas_menu(g7):
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraPlantillas", "Plant~illas", plantillas),
         None,
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraAquarius", "A~QUARIUS", [
+            ("AbrirPaletaComandos", "~Paleta de comandos (Ctrl+Alt+A)"),
+            ("AbrirEstudioVisual", "~Estudio visual y página…"),
             ("AlternarTema", "Tema claro u ~oscuro"),
             ("VerificarRepararUI", "~Verificar / Reparar UI AQUARIUS…"),
             ("AyudaEscritura", "A~yuda de Escritura"),
@@ -183,14 +195,22 @@ def ruta_motor_usuario(user_dir):
     return os.path.join(user_dir, "Scripts", "python", MOTOR_PY)
 
 
+_EXTRAS_PYTHON = (
+    "contador_overlay.py",
+    "ui_guard.py",
+    "ui_manifest.json",
+    "aquarius_theme.json",
+    "herramientas_prosa.py",
+    "estudio_temas.py",
+    "auditor_prosa_ui.py",
+)
+
+
 def instalar_motor_py(user_dir):
     destino = ruta_motor_usuario(user_dir)
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     shutil.copyfile(os.path.join(AQUI, MOTOR_PY), destino)
-    origen_ov = os.path.join(AQUI, "contador_overlay.py")
-    if os.path.exists(origen_ov):
-        shutil.copyfile(origen_ov, os.path.join(os.path.dirname(destino), "contador_overlay.py"))
-    for extra in ("ui_guard.py", "ui_manifest.json", "aquarius_theme.json"):  # guardian anti-actualizaciones (verificar-ui/reparar-ui) + fuente unica de identidad AQUARIUS (F3.1)
+    for extra in _EXTRAS_PYTHON:
         origen = os.path.join(AQUI, extra)
         if os.path.exists(origen):
             shutil.copyfile(origen, os.path.join(os.path.dirname(destino), extra))
@@ -203,10 +223,7 @@ def desinstalar_motor_py(user_dir):
     if os.path.exists(destino):
         os.remove(destino)
         quitado = True
-    destino_ov = os.path.join(os.path.dirname(destino), "contador_overlay.py")
-    if os.path.exists(destino_ov):
-        os.remove(destino_ov)
-    for extra in ("ui_guard.py", "ui_manifest.json", "aquarius_theme.json"):
+    for extra in _EXTRAS_PYTHON:
         ruta_extra = os.path.join(os.path.dirname(destino), extra)
         if os.path.exists(ruta_extra):
             os.remove(ruta_extra)
@@ -366,9 +383,61 @@ def main():
     ap.add_argument("--datos", default=os.path.join(PROYECTO, "datos"))
     ap.add_argument("--gate", default=os.path.join(PROYECTO, "datos", "gate.json"))
     ap.add_argument("--barra", action="store_true", help="instala la barra Escritura (G8)")
+    ap.add_argument("--espacio", choices=ui_guard.ESPACIOS_VALIDOS, default=None,
+                    help="espacio de trabajo inicial (defecto: word)")
+    ap.add_argument("--tema", default=None, help="tema inicial (defecto: word_gris_oscuro)")
     ap.add_argument("--forzar", action="store_true", help="reemplaza atajos ocupados por otros comandos")
     ap.add_argument("--desinstalar", action="store_true")
+    ap.add_argument("--listar-respaldos", action="store_true",
+                    help="lista los respaldos persistentes en %%LOCALAPPDATA%%\\Aquarius\\backups")
+    ap.add_argument("--restaurar", default=None, metavar="OBJETIVO",
+                    help="restaura 'ultimo' o un <id> de respaldo exigiendo SOFFICE_CLOSED=True")
+    ap.add_argument("--backups-dir", default=None,
+                    help="directorio de respaldos persistentes (override para pruebas)")
+    ap.add_argument("--sin-respaldo", action="store_true",
+                    help="omite el respaldo automatico previo en %%LOCALAPPDATA%%\\Aquarius\\backups")
     a = ap.parse_args()
+
+    if a.listar_respaldos:
+        lista = respaldos_aquarius.listar_respaldos(backups_dir=a.backups_dir)
+        if not lista:
+            print("Sin respaldos en %s" % respaldos_aquarius.dir_respaldos_persistentes(a.backups_dir))
+            return 0
+        print("Respaldos en %s (%d):" % (respaldos_aquarius.dir_respaldos_persistentes(a.backups_dir), len(lista)))
+        for e in lista:
+            est = "OK" if e.get("valido") else ("CORRUPTO: " + str(e.get("estado")))
+            print("  %s | %s | LO=%s | %s/%s | %s B | %s" % (
+                e.get("id"), e.get("timestamp_iso", "?"), e.get("soffice_version", "?"),
+                e.get("workspace", "?"), e.get("theme", "?"), e.get("bytes", "?"), est))
+        return 0
+
+    def _resolver_user_dir(perfil_arg):
+        if lo is not None:
+            return lo.carpeta_user(perfil_arg)
+        if perfil_arg in ("real", "clon"):
+            return ui_guard.resolver_perfil(perfil_arg)
+        p_norm = perfil_arg
+        if p_norm.lower().startswith("file:///"):
+            from urllib.parse import unquote
+            p_norm = unquote(p_norm[8:]).replace("/", os.sep)
+        return os.path.join(p_norm, "user") if os.path.basename(p_norm).lower() != "user" else p_norm
+
+    if a.restaurar:
+        user_dir_r = _resolver_user_dir(a.perfil)
+        try:
+            r_rest = respaldos_aquarius.restaurar_respaldo(
+                user_dir_r, objetivo=a.restaurar, backups_dir=a.backups_dir
+            )
+        except Exception as exc:
+            print("ERROR al restaurar: %s" % exc)
+            return 2
+        print("Restaurado respaldo %s en %s (%d B, sha256=%s, derivas_post=%d)" % (
+            r_rest["id"], user_dir_r, r_rest["bytes"], r_rest["sha256"][:16], r_rest["derivas"]))
+        return 0 if r_rest["derivas"] == 0 else 1
+
+    if uno is None or lo is None:
+        raise SystemExit("Instalar/desinstalar requiere el Python de LibreOffice (D:\\LibreOffice\\program\\python.exe).")
+
     gate = {}
     if os.path.exists(a.gate):
         with open(a.gate, encoding="utf-8-sig") as f:
@@ -381,6 +450,16 @@ def main():
     a.datos = os.path.normpath(a.datos).rstrip("\\")
     if not a.desinstalar and not os.path.isdir(a.boveda):
         print("AVISO: la carpeta de la boveda no existe (%s); Abrir/Exportar Obsidian fallara hasta que exista." % a.boveda)
+
+    # Respaldo persistente automatico antes de modificar el perfil real (o si --backups-dir fue indicado)
+    if (not a.desinstalar and not a.sin_respaldo
+            and (a.perfil == "real" or a.backups_dir is not None)
+            and os.path.isfile(os.path.join(user_dir, "registrymodifications.xcu"))):
+        man_bk = respaldos_aquarius.crear_respaldo(
+            user_dir, backups_dir=a.backups_dir, etiqueta="pre-instalar-" + str(a.perfil)
+        )
+        print("respaldo persistente creado: %s (LO=%s, sha256=%s)" % (
+            man_bk["id"], man_bk["soffice_version"], man_bk["sha256"][:16]))
 
     with lo.Sesion(a.perfil, a.pipe) as ctx:
         cfg = lo.servicio(ctx, "com.sun.star.ui.ModuleUIConfigurationManagerSupplier").getUIConfigurationManager(MODULO)
@@ -480,9 +559,18 @@ def main():
         # F3.3: getCount() cuenta solo el nivel 1 (6 diarias + 2 separadores + 6 submenus = 14)
         print("menu Escritura en la posicion %d (%d entradas de nivel 1, agrupado)" % (pos, sub.getCount()))
 
-        # 5) Barra estandar podada (G8): los botones de escritura viven en standardbar.xml del perfil;
-        # la toolbar personalizada Escritura se retira para no duplicar botones.
-        if con_barra:
+        # 5) Espacio de trabajo no destructivo (word por defecto; aquarius solo si se pide)
+        ws_estado = ui_guard.cargar_estado_workspace(user_dir)
+        if a.espacio is not None:
+            ws_estado["workspace"] = a.espacio
+        elif ws_estado.get("_implicito"):
+            ws_estado["workspace"] = "aquarius" if con_barra and a.espacio == "aquarius" else ui_guard.DEFAULT_WORKSPACE
+        if a.tema is not None:
+            ws_estado["theme"] = a.tema
+        ui_guard.escribir_estado_workspace(user_dir, ws_estado)
+        espacio_activo = ws_estado.get("workspace", ui_guard.DEFAULT_WORKSPACE)
+
+        if espacio_activo == "aquarius" and con_barra:
             escribir_standardbar(user_dir)
             if cfg.hasSettings(BARRA_URL):
                 cfg.removeSettings(BARRA_URL)
@@ -493,12 +581,6 @@ def main():
                 print("barra estandar podada escrita; toolbar Escritura personalizada retirada")
             else:
                 print("barra estandar podada escrita en el perfil")
-            # Estados de ventana (confirmados en la build 26.8.3.1, sonda Fase 0):
-            # standardbar visible y acoplada; textobjectbar oculta Y no contextual
-            # (con ContextSensitive=true resucita al entrar el cursor a un parrafo);
-            # lateral oculto. F2.2: cada fallo (hasByName/insert/setPropertyValue/commit) se
-            # reune con nombre y se eleva al final; jamas se informa de instalacion correcta
-            # si falta una propiedad requerida.
             estados_f = lo.config(ctx, VENTANAS, escribir=True)
             deseados = (
                 ("private:resource/toolbar/standardbar", (("Visible", True), ("Docked", True))),
@@ -509,12 +591,20 @@ def main():
             _n_est_f, fallos_est = _aplicar_estados(estados_f, deseados, crear_si_falta=True)
             _store_y_exigir(cfg, fallos_est, "instalar barra podada")
         else:
-            borrar_standardbar(user_dir)
+            if ui_guard.es_standardbar_podada(os.path.join(user_dir, ui_guard.cargar_manifest()["standardbar_rel"].replace("/", os.sep)), ui_guard.cargar_manifest()):
+                borrar_standardbar(user_dir)
             restaurar_estados_ventana(ctx, cfg)
             if cfg.hasSettings(BARRA_URL):
                 cfg.removeSettings(BARRA_URL)
-                print("barra podada y toolbar Escritura quitadas (G8 no)")
+            print("espacio %s configurado de forma no destructiva (sin podar barras nativas)" % espacio_activo)
         cfg.store()
+    # Aplicar XCU del espacio de trabajo y tema elegidos una vez cerrado soffice
+    _filas_ws, _cod_ws = ui_guard.reparar(user_dir)
+    if a.perfil == "real" or os.environ.get("AQUARIUS_STATE_PATH"):
+        try:
+            respaldos_aquarius.guardar_estado_local(user_dir)
+        except Exception:
+            pass
     return 0
 
 

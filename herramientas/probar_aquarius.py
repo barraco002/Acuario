@@ -43,6 +43,8 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--perfil", default="clon")
     ap.add_argument("--user", default=None)
+    ap.add_argument("--solo-fuente", action="store_true",
+                    help="omite AQ07-AQ09 (sin perfil instalado, p. ej. CI)")
     a = ap.parse_args()
     if a.user:
         user = os.path.abspath(a.user)
@@ -143,50 +145,72 @@ def main():
         mal6.append("blanco/AccentColor")
     ok(not mal6, "AQ06", "contrastes nucleo oscuro cumplen minimos", "; ".join(mal6))
 
-    # AQ07 clon: XCU esquema unico AQUARIUS + plantilla por defecto
-    try:
-        xcu = open(os.path.join(user, "registrymodifications.xcu"), encoding="utf-8", errors="replace").read()
-        # solo el item ColorSchemes (LO tambien crea un nodo AQUARIUS en "Mis plantillas")
-        nodos = len(re.findall(r'ColorSchemes"><node oor:name="AQUARIUS"', xcu))
-        mcur = re.findall(r'CurrentColorScheme[^>]*><value>([^<]+)</value>', xcu)
-        mdoc = re.search(r'ColorSchemes"><node oor:name="AQUARIUS"[^>]*>(.*?)</node>\s*</item>', xcu, re.S)
-        bloque = mdoc.group(1) if mdoc else ""
-        mcol = re.search(r'oor:name="DocColor"[^>]*>(.*?)</node>', bloque, re.S)
-        docdec = None
-        if mcol:
-            mm = re.search(r'oor:name="Color"[^>]*><value>(\d+)</value>', mcol.group(1))
-            docdec = int(mm.group(1)) if mm else None
-        mplan = re.findall(r'ooSetupFactoryTemplateFile[^>]*><value>([^<]+)</value>', xcu)
-        plan_ok = bool(mplan) and mplan[-1].endswith("AQUARIUS.ott")
-        ruta_plan = os.path.join(user, "template", "AQUARIUS.ott")
-        ok(mcur and mcur[-1] == "AQUARIUS" and nodos == 1 and docdec == dec("#0D141B") and plan_ok and os.path.exists(ruta_plan),
-           "AQ07", "clon: CurrentColorScheme=AQUARIUS, un solo nodo, DocColor decimal correcto, plantilla por defecto existe",
-           "cur=%r nodos=%d docdec=%r plan=%r existe=%s" % (mcur[-1:] , nodos, docdec, mplan[-1:] , os.path.exists(ruta_plan)))
-    except Exception as e:
-        ok(False, "AQ07", "clon XCU AQUARIUS", e)
+    if a.solo_fuente:
+        for tid_o, desc_o in (
+            ("AQ07", "clon XCU AQUARIUS (omitido con --solo-fuente)"),
+            ("AQ08", "AQUARIUS.ott estilos (omitido con --solo-fuente)"),
+            ("AQ09", "aquarius_theme.json instalado (omitido con --solo-fuente)"),
+        ):
+            res("OMITIDO", tid_o, desc_o)
+    else:
+        # AQ07 perfil: XCU esquema activo segun aquarius_workspace.json + nodo AQUARIUS preservado + plantilla por defecto
+        try:
+            esperado_cur = "AQUARIUS"
+            ws_json = os.path.join(user, "config", "aquarius_workspace.json")
+            if os.path.exists(ws_json):
+                try:
+                    ws = json.load(open(ws_json, encoding="utf-8"))
+                    tid = ws.get("theme") or tema.get("default_theme") or ""
+                    for bucket in ("palettes", "rescued_schemes", "custom_presets"):
+                        tb = (tema.get(bucket) or {}).get(tid)
+                        if isinstance(tb, dict) and tb.get("scheme_name"):
+                            esperado_cur = tb["scheme_name"]
+                            break
+                except Exception:
+                    pass
+            xcu = open(os.path.join(user, "registrymodifications.xcu"), encoding="utf-8", errors="replace").read()
+            # solo el item ColorSchemes (LO tambien crea un nodo AQUARIUS en "Mis plantillas")
+            nodos = len(re.findall(r'ColorSchemes"><node oor:name="AQUARIUS"', xcu))
+            nodo_activo = bool(re.search(r'ColorSchemes"><node oor:name="%s"' % re.escape(esperado_cur), xcu))
+            mcur = re.findall(r'CurrentColorScheme[^>]*><value>([^<]+)</value>', xcu)
+            mdoc = re.search(r'ColorSchemes"><node oor:name="AQUARIUS"[^>]*>(.*?)</node>\s*</item>', xcu, re.S)
+            bloque = mdoc.group(1) if mdoc else ""
+            mcol = re.search(r'oor:name="DocColor"[^>]*>(.*?)</node>', bloque, re.S)
+            docdec = None
+            if mcol:
+                mm = re.search(r'oor:name="Color"[^>]*><value>(\d+)</value>', mcol.group(1))
+                docdec = int(mm.group(1)) if mm else None
+            mplan = re.findall(r'ooSetupFactoryTemplateFile[^>]*><value>([^<]+)</value>', xcu)
+            plan_ok = bool(mplan) and mplan[-1].endswith("AQUARIUS.ott")
+            ruta_plan = os.path.join(user, "template", "AQUARIUS.ott")
+            ok(mcur and mcur[-1] == esperado_cur and nodos == 1 and nodo_activo and docdec == dec("#0D141B") and plan_ok and os.path.exists(ruta_plan),
+               "AQ07", "perfil: CurrentColorScheme=%s, nodo AQUARIUS unico (%d), DocColor=#0D141B, plantilla por defecto existe" % (esperado_cur, nodos),
+               "cur=%r esperado=%r nodos=%d nodo_activo=%s docdec=%r plan=%r existe=%s" % (mcur[-1:], esperado_cur, nodos, nodo_activo, docdec, mplan[-1:], os.path.exists(ruta_plan)))
+        except Exception as e:
+            ok(False, "AQ07", "perfil XCU AQUARIUS", e)
 
-    # AQ08 estilos de la plantilla AQUARIUS.ott presentes en el .ott del clon
-    try:
-        ruta_ott = os.path.join(user, "template", "AQUARIUS.ott")
-        with zipfile.ZipFile(ruta_ott) as z:
-            todo = z.read("styles.xml").decode("utf-8", "replace") + z.read("content.xml").decode("utf-8", "replace")
-        faltan = [c for c in ("#7DD3C7", "#8FB8D8", "#79C7E3", "#8FD8B4", "#A8BEC4") if c.lower() not in todo.lower()]
-        ok(not faltan and "Segoe UI" in todo and 'fo:line-height="150%"' in todo,
-           "AQ08", "AQUARIUS.ott: colores de estilos, Segoe UI y 150%", "faltan " + ", ".join(faltan))
-    except Exception as e:
-        ok(False, "AQ08", "AQUARIUS.ott estilos", e)
+        # AQ08 estilos de la plantilla AQUARIUS.ott presentes en el .ott del clon
+        try:
+            ruta_ott = os.path.join(user, "template", "AQUARIUS.ott")
+            with zipfile.ZipFile(ruta_ott) as z:
+                todo = z.read("styles.xml").decode("utf-8", "replace") + z.read("content.xml").decode("utf-8", "replace")
+            faltan = [c for c in ("#7DD3C7", "#8FB8D8", "#79C7E3", "#8FD8B4", "#A8BEC4") if c.lower() not in todo.lower()]
+            ok(not faltan and "Segoe UI" in todo and 'fo:line-height="150%"' in todo,
+               "AQ08", "AQUARIUS.ott: colores de estilos, Segoe UI y 150%", "faltan " + ", ".join(faltan))
+        except Exception as e:
+            ok(False, "AQ08", "AQUARIUS.ott estilos", e)
 
-    # AQ09 JSON instalado en Scripts\python identico al fuente
-    try:
-        inst = os.path.join(user, "Scripts", "python", "aquarius_theme.json")
-        h = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
-        ok(os.path.exists(inst) and h(inst) == h(ruta_json), "AQ09",
-           "aquarius_theme.json instalado en Scripts\\python == fuente", inst)
-    except Exception as e:
-        ok(False, "AQ09", "JSON instalado", e)
+        # AQ09 JSON instalado en Scripts\python identico al fuente
+        try:
+            inst = os.path.join(user, "Scripts", "python", "aquarius_theme.json")
+            h = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
+            ok(os.path.exists(inst) and h(inst) == h(ruta_json), "AQ09",
+               "aquarius_theme.json instalado en Scripts\\python == fuente", inst)
+        except Exception as e:
+            ok(False, "AQ09", "JSON instalado", e)
 
-    n = {e: resultados.count(e) for e in ("PASS", "FAIL")}
-    print("Resumen: %(PASS)d PASS, %(FAIL)d FAIL" % n)
+    n = {e: resultados.count(e) for e in ("PASS", "FAIL", "OMITIDO")}
+    print("Resumen: %(PASS)d PASS, %(FAIL)d FAIL, %(OMITIDO)d OMITIDO" % n)
     return n["FAIL"]
 
 
