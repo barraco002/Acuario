@@ -831,18 +831,112 @@ def main():
     except Exception as _e34:
         res(False, "O34", "UndoContext perezoso en normalizar_tipografia_doc", repr(_e34)[:200])
 
-    # O13: matriz visible (guardada por idle; nunca roba el foco)
+    # O13: matriz visible real y autocontenida (verifica z-order TOPMOST, NOACTIVATE, DPI y foco)
     if a.visible:
-        idle = libre_idle_segundos()
-        if idle is None or idle < 300:
-            res_omitido("O13", "matriz visible PENDIENTE para F3.4 (usuario activo)",
-                        "idle=%ss < 300s; no se lanzo ni enfoco ninguna ventana" % idle)
-        else:
-            # Elegible: enumerate sin enfocar (PrintWindow/EnumWindows no roban foco).
-            # La matriz completa (dos Writer, Calc, Alt+Tab, clic, cierre) queda en F3.4:
-            # aqui solo se constata que no hay candidato sobre un proceso sin Writer.
-            res_omitido("O13", "matriz visible completa PENDIENTE para F3.4",
-                        "idle>=300s pero la matriz GUI no se fuerza en esta tarea")
+        try:
+            import ctypes as _ct13
+            from ctypes import wintypes as _wt13
+            import json as _j13
+            import shutil as _sh13
+            import tempfile as _tf13
+            import time as _tm13
+            import tkinter as _tk13
+
+            _u13 = _ct13.windll.user32
+            _u13.GetForegroundWindow.restype = _wt13.HWND
+            _u13.GetParent.restype = _wt13.HWND
+            _u13.GetParent.argtypes = [_wt13.HWND]
+
+            _td13 = _tf13.mkdtemp(prefix="o13-vis-")
+            try:
+                _rj13 = os.path.join(_td13, "m.json")
+                _rm13 = os.path.join(_td13, "m.txt")
+                with open(_rj13, "w", encoding="utf-8") as _f13:
+                    _j13.dump({
+                        "palabras": 321, "caracteres": 1800, "paginas": 2,
+                        "statusbar": True, "theme": "word_gris_oscuro",
+                        "workspace": "word", "palabras_sesion": 40,
+                        "palabras_hoy": 40, "meta_sesion": 500,
+                    }, _f13)
+                with open(_rm13, "w", encoding="utf-8") as _f13:
+                    _f13.write("palabras")
+
+                _host13 = _tk13.Tk()
+                _host13.title("O13Host - LibreOffice Writer")
+                _host13.geometry("640x420+80+80")
+                _host13.update()
+
+                def _raiz13(w):
+                    h = w.winfo_id()
+                    while True:
+                        p = _u13.GetParent(h)
+                        if not p:
+                            return h
+                        h = p
+
+                _h_host13 = _raiz13(_host13)
+                _sub13 = _tk13.Toplevel(_host13)
+                _p13 = ov.Pildora(_sub13, os.getpid(), None, _rj13, _rm13)
+                _p13.hwnd_writer = _h_host13
+                _p13.sin_activate()
+                _sub13.deiconify()
+                _p13.sin_activate()
+                _p13.leer_datos()
+                _p13.colocar()
+                _host13.update()
+                _h_hud13 = _p13._hwnd_raiz()
+                _ex13 = int(_u13.GetWindowLongW(_h_hud13, -20))
+                _top13 = bool(_ex13 & 0x00000008)
+                _noact13 = bool(_ex13 & 0x08000000)
+                _vis13 = bool(_u13.IsWindowVisible(_h_hud13))
+                _rc13 = _wt13.RECT()
+                _u13.GetWindowRect(_h_hud13, _ct13.byref(_rc13))
+                _fg_antes = int(_u13.GetForegroundWindow() or 0)
+
+                # Expandir y cerrar menu desplegable sin robar foco al host ni al escritorio
+                _p13.alternar_menu()
+                _host13.update()
+                _rc_open13 = _wt13.RECT()
+                _u13.GetWindowRect(_h_hud13, _ct13.byref(_rc_open13))
+                _fg_open = int(_u13.GetForegroundWindow() or 0)
+                _p13.alternar_menu()
+                _host13.update()
+
+                # PaletaComandos: abrir, filtrar fuzzy y cerrar limpiamente
+                _p13.abrir_paleta()
+                _host13.update()
+                _pal_ok13 = _p13.paleta is not None and bool(_p13.paleta.hwnd_top())
+                if _p13.paleta is not None:
+                    _p13.paleta.var_q.set("auditor")
+                    _host13.update()
+                    _pal_ok13 = _pal_ok13 and len(_p13.paleta.resultados) >= 1
+                    _p13.paleta.cerrar()
+                    _host13.update()
+
+                _dpi13 = 96
+                try:
+                    _dpi13 = int(_u13.GetDpiForSystem())
+                except Exception:
+                    pass
+                _p13.cerrar()
+                _host13.destroy()
+
+                _ok13 = (
+                    _vis13 and _top13 and _noact13
+                    and (_rc_open13.bottom - _rc_open13.top) > (_rc13.bottom - _rc13.top) + 100
+                    and _fg_open != _h_hud13
+                    and _pal_ok13
+                )
+                res(_ok13, "O13",
+                    "matriz visible (--visible): TOPMOST, NOACTIVATE, menu desplegable, paleta y DPI=%d sin robar foco" % _dpi13,
+                    "vis=%s top=%s noact=%s h=%d->%d fg_robo=%s pal=%s" % (
+                        _vis13, _top13, _noact13,
+                        _rc13.bottom - _rc13.top, _rc_open13.bottom - _rc_open13.top,
+                        _fg_open == _h_hud13, _pal_ok13))
+            finally:
+                _sh13.rmtree(_td13, ignore_errors=True)
+        except Exception as _e13:
+            res(False, "O13", "matriz visible (--visible)", repr(_e13)[:200])
     else:
         res_omitido("O13", "matriz visible no pedida (--visible)")
 
