@@ -2981,6 +2981,32 @@ def verificar_ui_texto(ruta_salida=""):
         return "Error al verificar la UI: %r" % (e,)
 
 
+def _adaptar_estilos_de_un_doc(doc, mapa):
+    """Adapta colores de estilo de un único TextDocument conservando el estado isModified()."""
+    if doc is None:
+        return False
+    try:
+        if not doc.supportsService("com.sun.star.text.TextDocument"):
+            return False
+        estaba_mod = doc.isModified()
+        cambio_doc = False
+        for fam_n in ("ParagraphStyles", "CharacterStyles"):
+            fam = doc.StyleFamilies.getByName(fam_n)
+            for nom in fam.getElementNames():
+                try:
+                    est = fam.getByName(nom)
+                    if est.CharColor in mapa:
+                        est.CharColor = mapa[est.CharColor]
+                        cambio_doc = True
+                except Exception:
+                    pass
+        if cambio_doc and not estaba_mod:
+            doc.setModified(False)
+        return cambio_doc
+    except Exception:
+        return False
+
+
 def adaptar_estilos_abiertos_a_tema(oscuro):
     """Al alternar entre tema claro y oscuro (AQUARIUS, o Dark Castle legacy en documentos viejos), adapta los
     colores de estilos de los documentos Writer abiertos para que Título 1 y Énfasis se lean siempre con contraste
@@ -2992,31 +3018,30 @@ def adaptar_estilos_abiertos_a_tema(oscuro):
         desk = _servicio("com.sun.star.frame.Desktop")
         enum = desk.getComponents().createEnumeration()
         while enum.hasMoreElements():
-            doc = enum.nextElement()
-            try:
-                if not doc.supportsService("com.sun.star.text.TextDocument"):
-                    continue
-                estaba_mod = doc.isModified()
-                cambio_doc = False
-                for fam_n in ("ParagraphStyles", "CharacterStyles"):
-                    fam = doc.StyleFamilies.getByName(fam_n)
-                    for nom in fam.getElementNames():
-                        try:
-                            est = fam.getByName(nom)
-                            if est.CharColor in mapa:
-                                est.CharColor = mapa[est.CharColor]
-                                cambio_doc = True
-                        except Exception:
-                            pass
-                if cambio_doc:
-                    adaptados += 1
-                    if not estaba_mod:
-                        doc.setModified(False)
-            except Exception:
-                pass
+            if _adaptar_estilos_de_un_doc(enum.nextElement(), mapa):
+                adaptados += 1
     except Exception:
         pass
     return adaptados
+
+
+def _es_tema_hoja_clara(user_dir):
+    if not user_dir:
+        return False
+    try:
+        ug = _importar_modulo_local("ui_guard")
+        et = _importar_modulo_local("estudio_temas")
+        if ug is None or et is None:
+            return False
+        ws = ug.cargar_estado_workspace(user_dir)
+        tema = et.resolver_tema(ws.get("theme", "word_gris_oscuro"))
+        hx = ((tema.get("palette") or {}).get("DocColor") or "").strip().lstrip("#")
+        if len(hx) != 6:
+            return False
+        r, g, b = int(hx[0:2], 16) / 255.0, int(hx[2:4], 16) / 255.0, int(hx[4:6], 16) / 255.0
+        return (0.2126 * r + 0.7152 * g + 0.0722 * b) > 0.5
+    except Exception:
+        return False
 
 
 def exportar_epub_limpio(doc, ruta_epub):
@@ -4178,6 +4203,11 @@ def _reabrir_hud_si_queda_writer():
         ug = _importar_modulo_local("ui_guard")
         udir = _user_dir_actual()
         ws = ug.cargar_estado_workspace(udir) if (ug and udir) else {}
+        try:
+            if not doc.hasLocation() and not doc.isModified() and _es_tema_hoja_clara(udir):
+                _adaptar_estilos_de_un_doc(doc, MAPA_OSCURO_A_CLARO)
+        except Exception:
+            pass
         if not bool(ws.get("show_hud", True)):
             return
     except Exception:
@@ -4222,6 +4252,11 @@ def evento_vista_creada(*args):
         ug = _importar_modulo_local("ui_guard")
         udir = _user_dir_actual()
         ws = ug.cargar_estado_workspace(udir) if (ug and udir) else {}
+        try:
+            if not doc.hasLocation() and not doc.isModified() and _es_tema_hoja_clara(udir):
+                _adaptar_estilos_de_un_doc(doc, MAPA_OSCURO_A_CLARO)
+        except Exception:
+            pass
         if not bool(ws.get("show_hud", True)):
             return
     except Exception:
@@ -4245,6 +4280,11 @@ def evento_foco_vista(*args):
         ug = _importar_modulo_local("ui_guard")
         udir = _user_dir_actual()
         ws = ug.cargar_estado_workspace(udir) if (ug and udir) else {}
+        try:
+            if not doc.hasLocation() and not doc.isModified() and _es_tema_hoja_clara(udir):
+                _adaptar_estilos_de_un_doc(doc, MAPA_OSCURO_A_CLARO)
+        except Exception:
+            pass
         if not bool(ws.get("show_hud", True)):
             return
     except Exception:

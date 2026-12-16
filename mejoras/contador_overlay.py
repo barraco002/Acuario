@@ -721,8 +721,17 @@ class PaletaComandos:
         self.top.bind("<FocusOut>", self._al_perder_foco)
 
         self.top.update_idletasks()
-        _aplicar_region_redondeada(self.hwnd_top(), 540, 368, radio=14)
-        _forzar_foco_a_hwnd(self.hwnd_top())
+        hw_pal = self.hwnd_top()
+        try:
+            gw, gh, gx, gy = self._pos_geom
+            user32.SetWindowPos(
+                wintypes.HWND(hw_pal), wintypes.HWND(-1),
+                int(gx), int(gy), int(gw), int(gh), 0x0010,
+            )
+        except Exception:
+            pass
+        _aplicar_region_redondeada(hw_pal, 540, 368, radio=14)
+        _forzar_foco_a_hwnd(hw_pal)
         self.entry.focus_force()
 
     def hwnd_top(self):
@@ -745,6 +754,7 @@ class PaletaComandos:
             y = rc[1] + 90
         else:
             x, y = 260, 140
+        self._pos_geom = (w, h, x, y)
         self.top.geometry(f"{w}x{h}+{x}+{y}")
 
     def _al_escribir(self):
@@ -772,23 +782,30 @@ class PaletaComandos:
         for idx, it in enumerate(visibles):
             sel = idx == self.indice
             bg = self.ov["hover"] if sel else self.ov["fondo"]
+            chip_bg = self.ov.get("accent_soft", self.ov["hover"]) if sel else self.ov.get("superficie", self.ov["hover"])
+            chip_fg = self.ov.get("progress_fg", self.ov["texto"]) if sel else self.ov["texto"]
             fila = tk.Frame(self.lista_frame, bg=bg, cursor="hand2")
-            fila.pack(fill="x", pady=1)
-            cat_lbl = tk.Label(fila, text=it.get("categoria", ""), bg=bg, fg=self.ov["texto"],
-                               font=("Segoe UI", 8, "bold"), width=10, anchor="w", padx=8, pady=4)
-            cat_lbl.pack(side="left")
+            fila.pack(fill="x", pady=1, padx=2)
+            cat_lbl = tk.Label(fila, text=it.get("categoria", ""), bg=chip_bg, fg=chip_fg,
+                               font=("Segoe UI", 8, "bold"), width=10, anchor="center", padx=6, pady=3)
+            cat_lbl.pack(side="left", padx=(4, 6), pady=2)
             tit_lbl = tk.Label(fila, text=it.get("titulo", ""), bg=bg, fg=self.ov["fila"],
-                               font=("Segoe UI", 9), anchor="w")
+                               font=("Segoe UI", 9, "bold" if sel else "normal"), anchor="w")
             tit_lbl.pack(side="left", fill="x", expand=True)
             atajo = it.get("atajo", "")
             widgets = [fila, cat_lbl, tit_lbl]
+            hover_widgets = [fila, tit_lbl]
             if atajo:
                 at_lbl = tk.Label(fila, text=atajo, bg=bg, fg=self.ov["muted"],
                                   font=("Consolas", 8), padx=8)
                 at_lbl.pack(side="right")
                 widgets.append(at_lbl)
+                hover_widgets.append(at_lbl)
             for wg in widgets:
                 wg.bind("<Button-1>", lambda _e, i=idx: self._clic_item(i))
+                if not sel:
+                    wg.bind("<Enter>", lambda _e, hw=hover_widgets: [w.configure(bg=self.ov["hover"]) for w in hw])
+                    wg.bind("<Leave>", lambda _e, hw=hover_widgets: [w.configure(bg=self.ov["fondo"]) for w in hw])
 
     def _clic_item(self, idx):
         self.indice = idx
@@ -977,7 +994,7 @@ class DialogoSprintPersonalizado:
         )
         self.entry.pack(side="left", fill="x", expand=True, ipady=4)
 
-        btn_ok = tk.Label(fila, text="▶ Iniciar", fg="#FFFFFF", bg=ov["acento"],
+        btn_ok = tk.Label(fila, text="▶ Iniciar", fg="#FFFFFF", bg=ov["accent"],
                           font=("Segoe UI", 9, "bold"), padx=12, pady=5, cursor="hand2")
         btn_ok.pack(side="left", padx=(8, 0))
         btn_ok.bind("<Button-1>", self._confirmar)
@@ -1000,16 +1017,29 @@ class DialogoSprintPersonalizado:
         else:
             x, y = 200, 300
         self.top.geometry("%dx%d+%d+%d" % (w, h, x, y))
-        _aplicar_region_redondeada(self.hwnd_top(), w, h, radio=14)
+        self.top.update_idletasks()
+        hw_sp = self.hwnd_top()
+        try:
+            user32.SetWindowPos(
+                wintypes.HWND(hw_sp), wintypes.HWND(-1),
+                int(x), int(y), int(w), int(h), 0x0010,
+            )
+        except Exception:
+            pass
+        _aplicar_region_redondeada(hw_sp, w, h, radio=12)
         self.entry.selection_range(0, "end")
         self._tomar_foco()
 
     def hwnd_top(self):
         try:
             self.top.update_idletasks()
-            hw = self.top.winfo_id()
-            anc = user32.GetAncestor(hw, GA_ROOT)
-            return anc or hw
+            h = self.top.winfo_id()
+            while True:
+                p = user32.GetParent(h)
+                if not p:
+                    break
+                h = p
+            return h
         except Exception:
             return 0
 
@@ -1135,20 +1165,21 @@ class Pildora:
 
         self.etiqueta = tk.Label(
             self.frame_cont, text="0 palabras", fg=self.ov["texto"], bg=self.ov["fondo"],
-            font=("Segoe UI", 11, "bold"), padx=8, pady=4, cursor="hand2"
+            font=("Segoe UI", 11, "bold"), padx=4, pady=4, cursor="hand2"
         )
-        self.etiqueta.pack(side="left")
+        self.etiqueta.pack(side="left", padx=(6, 0))
 
         self.lbl_cont_arr = tk.Label(
             self.frame_cont, text="▾", fg=self.ov["muted"], bg=self.ov["fondo"],
             font=("Segoe UI", 9), padx=2, pady=4, cursor="hand2"
         )
-        self.lbl_cont_arr.pack(side="left")
+        self.lbl_cont_arr.pack(side="left", padx=(0, 2))
 
         self.lbl_hoy = tk.Label(
-            self.frame_cont, text="+0 hoy", fg=self.ov.get("progress_fg", self.ov["texto"]),
-            bg=self.ov.get("accent_soft", self.ov["hover"]),
-            font=("Segoe UI", 8, "bold"), padx=7, pady=2, cursor="hand2"
+            self.frame_cont, text="+0 hoy", fg=self.ov["muted"],
+            bg=self.ov.get("superficie", self.ov["hover"]),
+            highlightthickness=1, highlightbackground=self.ov["borde"],
+            font=("Segoe UI", 8, "bold"), padx=7, pady=1, cursor="hand2"
         )
         self.lbl_hoy.pack(side="left", padx=(4, 4), pady=4)
 
@@ -1157,7 +1188,7 @@ class Pildora:
 
         # Chip Sprint en vivo (pill)
         self.btn_sprint = tk.Label(
-            self.fila_capsula, text="⏱ Sprint", fg=self.ov["fila"], bg=self.ov["fondo"],
+            self.fila_capsula, text="▸  Sprint", fg=self.ov["fila"], bg=self.ov["fondo"],
             font=("Segoe UI", 9, "bold"), padx=9, pady=4, cursor="hand2"
         )
         self.btn_sprint.pack(side="left", padx=1)
@@ -1167,7 +1198,7 @@ class Pildora:
 
         # Chip Google Docs Sync (pill)
         self.btn_gdocs = tk.Label(
-            self.fila_capsula, text="○ Docs", fg=self.ov["muted"], bg=self.ov["fondo"],
+            self.fila_capsula, text="○  Docs", fg=self.ov["muted"], bg=self.ov["fondo"],
             font=("Segoe UI", 9, "bold"), padx=9, pady=4, cursor="hand2"
         )
         self.btn_gdocs.pack(side="left", padx=1)
@@ -1187,9 +1218,11 @@ class Pildora:
         )
         self.lbl_brand.pack(side="left", padx=(0, 2))
 
-        self.prog_canvas = tk.Canvas(self.barra_wrap, height=3, bg=self.ov["progress_bg"],
+        self.prog_wrap = tk.Frame(self.barra_wrap, bg=self.ov["fondo"], padx=14, pady=0)
+        self.prog_wrap.pack(fill="x", side="bottom", pady=(0, 3))
+        self.prog_canvas = tk.Canvas(self.prog_wrap, height=2, bg=self.ov["progress_bg"],
                                      highlightthickness=0, bd=0)
-        self.prog_canvas.pack(fill="x", side="bottom")
+        self.prog_canvas.pack(fill="x")
 
         for wg in (self.frame_cont, self.etiqueta, self.lbl_cont_arr, self.lbl_hoy):
             wg.bind("<Button-1>", lambda _e: self.alternar_vista("contador"))
@@ -1246,14 +1279,16 @@ class Pildora:
             x = max(work[0] + 6, min(x, work[2] - w - 6))
             y = max(work[1] + 6, min(y, work[3] - h - 6))
         self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
-        _aplicar_region_redondeada(self._hwnd_raiz(), w, h, radio=(14 if self.menu_abierto else 18))
+        self.root.update_idletasks()
+        hwnd_raiz = self._hwnd_raiz()
         try:
             user32.SetWindowPos(
-                wintypes.HWND(self._hwnd_raiz()), wintypes.HWND(-1),
-                0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010,
+                wintypes.HWND(hwnd_raiz), wintypes.HWND(-1),
+                int(x), int(y), int(w), int(h), 0x0010,
             )
         except Exception:
             pass
+        _aplicar_region_redondeada(hwnd_raiz, w, h, radio=(12 if self.menu_abierto else 16))
         self._dibujar_progreso()
 
     def _hwnd_raiz(self):
@@ -1325,6 +1360,7 @@ class Pildora:
             self.lbl_hoy.configure(
                 fg=self.ov.get("progress_fg", self.ov["texto"]),
                 bg=self.ov.get("accent_soft", self.ov["hover"]),
+                highlightbackground=self.ov["borde"],
             )
             self.sep_1.configure(bg=self.ov["borde"])
             self.sep_2.configure(bg=self.ov["borde"])
@@ -1332,6 +1368,8 @@ class Pildora:
         self.sep_capsula.configure(bg=self.ov["borde"])
         self.etiqueta.configure(fg=self.ov["texto"], bg=self.ov["fondo"])
         self.btn_tts.configure(bg=self.ov["accent"])
+        if hasattr(self, "prog_wrap"):
+            self.prog_wrap.configure(bg=self.ov["fondo"])
         self.prog_canvas.configure(bg=self.ov["progress_bg"])
         if self.menu_abierto:
             self._poblar_menu(self.subvista)
@@ -1360,15 +1398,15 @@ class Pildora:
     def _estilo_gdocs_actual(self):
         gd = (self.datos or {}).get("gdocs") or {}
         if not gd or not gd.get("conectado"):
-            return ("○ Docs", self.ov["muted"], self.ov["fondo"])
+            return ("○  Docs", self.ov["muted"], self.ov["fondo"])
         est = str(gd.get("estado") or "")
         if est == "sincronizando":
-            return ("↻ Docs", self.ov.get("progress_fg", self.ov["texto"]), self.ov.get("accent_soft", self.ov["hover"]))
+            return ("↻  Docs", self.ov.get("progress_fg", self.ov["texto"]), self.ov.get("accent_soft", self.ov["hover"]))
         if est in ("conflicto", "error"):
-            return ("! Docs", self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
+            return ("!  Docs", self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
         if gd.get("vinculado"):
-            return ("● Docs ✓", self.ov.get("ok", "#34D399"), self.ov.get("ok_soft", self.ov["hover"]))
-        return ("○ Docs", self.ov["fila"], self.ov["fondo"])
+            return ("●  Docs ✓", self.ov.get("ok", "#34D399"), self.ov.get("ok_soft", self.ov["hover"]))
+        return ("○  Docs", self.ov["fila"], self.ov["fondo"])
 
     def _reaplicar_estilo_gdocs(self):
         txt, fg, bg = self._estilo_gdocs_actual()
@@ -1408,23 +1446,25 @@ class Pildora:
         tk.Label(parent, text=titulo_sec, fg=ov["muted"], bg=ov["fondo"],
                  font=("Segoe UI", 7, "bold"), anchor="w", padx=14).pack(fill="x", pady=(6, 3))
         fila = tk.Frame(parent, bg=ov["fondo"], padx=12)
-        fila.pack(fill="x", pady=(0, 4))
+        fila.pack(fill="x", pady=(0, 6))
         for idx, (texto, fn, activo, col_alt) in enumerate(botones):
             bg0 = (ov.get("accent_soft") if activo else ov.get("superficie", ov["hover"]))
             fg0 = col_alt or (ov["texto"] if activo else ov["fila"])
+            bd0 = ov["accent"] if activo else ov["borde"]
             b = tk.Label(fila, text=texto, fg=fg0, bg=bg0,
+                         highlightthickness=1, highlightbackground=bd0,
                          font=("Segoe UI", 9, "bold" if activo else "normal"),
-                         padx=10, pady=5, cursor="hand2")
+                         padx=9, pady=4, cursor="hand2")
             b.pack(side="left", expand=True, fill="x", padx=(0 if idx == 0 else 4, 0))
             b.bind("<Button-1>", lambda _e, f=fn: f())
-            b.bind("<Enter>", lambda _e, w=b: w.configure(bg=ov["hover"]))
-            b.bind("<Leave>", lambda _e, w=b, bb=bg0: w.configure(bg=bb))
+            b.bind("<Enter>", lambda _e, w=b: w.configure(bg=ov["hover"], highlightbackground=ov.get("progress_fg", ov["accent"])))
+            b.bind("<Leave>", lambda _e, w=b, bb=bg0, bdc=bd0: w.configure(bg=bb, highlightbackground=bdc))
 
     def _dibujar_progreso(self):
         try:
             cv = self.prog_canvas
             cv.delete("all")
-            w = max(120, self.root.winfo_reqwidth() - 2)
+            w = max(80, self.root.winfo_reqwidth() - 30)
             cv.configure(width=w)
             sp = (self.datos or {}).get("sprint")
             if isinstance(sp, dict) and sp:
@@ -1437,7 +1477,7 @@ class Pildora:
                 ratio = min(1.0, max(0.0, pal_ses / float(meta)))
                 col = self.ov["progress_fg"]
             if ratio > 0:
-                cv.create_rectangle(0, 0, max(4, int(w * ratio)), 3, fill=col, outline="")
+                cv.create_rectangle(0, 0, max(4, int(w * ratio)), 2, fill=col, outline="")
         except Exception:
             pass
 
@@ -1468,26 +1508,27 @@ class Pildora:
 
     def _agregar_cabecera_menu(self, titulo, subtitulo=""):
         ov = self.ov
-        cab = tk.Frame(self.menu, bg=ov["fondo"], padx=12, pady=6)
+        sup = ov.get("superficie", ov["fondo"])
+        cab = tk.Frame(self.menu, bg=sup, padx=14, pady=8)
         cab.pack(fill="x")
-        tk.Label(cab, text=titulo, fg=ov["texto"], bg=ov["fondo"],
+        tk.Label(cab, text=titulo, fg=ov["texto"], bg=sup,
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(side="left")
         if subtitulo:
-            tk.Label(cab, text=subtitulo, fg=ov["muted"], bg=ov["fondo"],
+            tk.Label(cab, text=subtitulo, fg=ov["muted"], bg=sup,
                      font=("Segoe UI", 8), anchor="e").pack(side="right")
 
     def _agregar_fila_estadistica(self, etiqueta, valor, clave=None, activo=False):
         ov = self.ov
-        bg0 = ov["hover"] if activo else ov["fondo"]
+        bg0 = ov.get("accent_soft", ov["hover"]) if activo else ov["fondo"]
         fila = tk.Frame(self.menu, bg=bg0, cursor="hand2" if clave else "arrow")
-        fila.pack(fill="x", padx=4, pady=1)
+        fila.pack(fill="x", padx=6, pady=2)
         barra_izq = tk.Frame(fila, bg=ov["accent"] if activo else bg0, width=3)
         barra_izq.pack(side="left", fill="y", padx=(4, 6), pady=3)
         lbl = tk.Label(fila, text=etiqueta, fg=ov["texto"] if activo else ov["fila"], bg=bg0,
                        font=("Segoe UI", 9, "bold" if activo else "normal"), anchor="w", padx=4, pady=5)
         lbl.pack(side="left", fill="x", expand=True)
         val_lbl = tk.Label(fila, text=valor, fg=ov["texto"] if activo else ov["fila"], bg=bg0,
-                           font=("Segoe UI", 11, "bold"), anchor="e", padx=10, pady=5)
+                           font=("Segoe UI", 10, "bold"), anchor="e", padx=10, pady=5)
         val_lbl.pack(side="right")
         if clave:
             widgets = [fila, lbl, val_lbl]
@@ -1816,7 +1857,13 @@ class Pildora:
         if btn_sp is None or not self.datos:
             return
         sp = self.datos.get("sprint")
-        txt_sp, _ratio, paus = formatear_chip_sprint(sp)
+        txt_raw, _ratio, paus = formatear_chip_sprint(sp)
+        if not sp:
+            txt_sp = "▸  Sprint"
+        elif paus:
+            txt_sp = "⏸  " + txt_raw.lstrip("⏸ ").strip()
+        else:
+            txt_sp = "●  " + txt_raw.lstrip("⏱🎯 ").strip()
         fg, bg = self._estilo_sprint_actual()
         if forzar or txt_sp != getattr(self, "ultimo_sprint_texto", None) or btn_sp.cget("fg") != fg or btn_sp.cget("bg") != bg:
             self.ultimo_sprint_texto = txt_sp
@@ -1847,8 +1894,12 @@ class Pildora:
         else:
             self.toast_texto = ""
             hoy_txt = ("+%s hoy" % fmt_num(hoy)) if hoy is not None else ""
-            hoy_fg = self.ov.get("progress_fg", self.ov["texto"])
-            hoy_bg = self.ov.get("accent_soft", self.ov["hover"])
+            if hoy and int(hoy) > 0:
+                hoy_fg = self.ov.get("progress_fg", self.ov["texto"])
+                hoy_bg = self.ov.get("accent_soft", self.ov["hover"])
+            else:
+                hoy_fg = self.ov["muted"]
+                hoy_bg = self.ov.get("superficie", self.ov["hover"])
 
         btn_tts = getattr(self, "btn_tts", None)
         if btn_tts is not None:

@@ -861,15 +861,17 @@ class GoogleDocsSyncUI:
 
         if self.oscuro:
             self.c = {
-                "bg": "#15181D", "panel": "#1E2228", "borde": "#353C49",
-                "fg": "#EEF1F6", "muted": "#9AA4B4", "hover": "#2B3240",
-                "accent": "#3B82F6", "ok": "#34D399", "warn": "#FBBF24", "err": "#F87171",
+                "bg": "#15181D", "panel": "#1E2228", "surface": "#262C36", "borde": "#353C49",
+                "fg": "#EEF1F6", "muted": "#9AA4B4", "hover": "#2F3847",
+                "accent": "#3B82F6", "ok": "#34D399", "ok_soft": "#17342C",
+                "warn": "#FBBF24", "warn_soft": "#3A2C16", "err": "#F87171",
             }
         else:
             self.c = {
-                "bg": "#F3F4F6", "panel": "#FFFFFF", "borde": "#D0D7DE",
-                "fg": "#1F2328", "muted": "#57606A", "hover": "#EFF3F8",
-                "accent": "#185ABD", "ok": "#059669", "warn": "#D97706", "err": "#DC2626",
+                "bg": "#F3F4F6", "panel": "#FFFFFF", "surface": "#E5E7EB", "borde": "#D0D7DE",
+                "fg": "#1F2328", "muted": "#57606A", "hover": "#DCE4EF",
+                "accent": "#185ABD", "ok": "#059669", "ok_soft": "#DDF4EA",
+                "warn": "#D97706", "warn_soft": "#FEF3C7", "err": "#DC2626",
             }
 
         self._construir()
@@ -877,12 +879,26 @@ class GoogleDocsSyncUI:
         if self.modo == "gestor" and cargar_token(self.base_dir):
             self.root.after(120, self._cargar_lista_docs)
 
+    def _btn(self, parent, texto, cmd, fg=None, font_size=9, padx=10, pady=4):
+        c = self.c
+        bg0 = c["surface"]
+        b = self.tk.Button(
+            parent, text=texto, bg=bg0, fg=fg or c["fg"], relief="flat",
+            highlightbackground=c["borde"], highlightthickness=1,
+            activebackground=c["hover"], activeforeground=fg or c["fg"],
+            padx=padx, pady=pady, cursor="hand2", font=("Segoe UI", font_size),
+            command=cmd,
+        )
+        b.bind("<Enter>", lambda _e, w=b: w.configure(bg=c["hover"]))
+        b.bind("<Leave>", lambda _e, w=b, bg_base=bg0: w.configure(bg=bg_base))
+        return b
+
     def _construir(self):
         tk = self.tk
         c = self.c
         self.root.title("Aquarius — Sincronización automática con Google Docs")
         self.root.configure(bg=c["bg"])
-        self.root.geometry("760x620" if self.modo == "gestor" else "540x320")
+        self.root.geometry("768x632" if self.modo == "gestor" else "540x320")
         self.root.minsize(640 if self.modo == "gestor" else 480, 520 if self.modo == "gestor" else 260)
 
         marco = tk.Frame(self.root, bg=c["bg"], highlightbackground=c["borde"], highlightthickness=1)
@@ -892,7 +908,8 @@ class GoogleDocsSyncUI:
         hdr.pack(fill="x", padx=6, pady=(6, 4))
         tk.Label(hdr, text="Google Docs Sync", bg=c["panel"], fg=c["fg"],
                  font=("Segoe UI", 13, "bold")).pack(side="left")
-        self.lbl_cuenta = tk.Label(hdr, text="…", bg=c["panel"], fg=c["muted"], font=("Segoe UI", 9))
+        self.lbl_cuenta = tk.Label(hdr, text="…", bg=c["surface"], fg=c["muted"],
+                                   font=("Segoe UI", 8, "bold"), padx=8, pady=3)
         self.lbl_cuenta.pack(side="right")
 
         if self.modo == "conflicto":
@@ -909,30 +926,15 @@ class GoogleDocsSyncUI:
         self.lbl_auth_info.pack(fill="x", pady=(4, 6))
         f_ab = tk.Frame(p_auth, bg=c["panel"])
         f_ab.pack(fill="x")
-        tk.Button(f_ab, text="Importar JSON…", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=9, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                  command=self._importar_credenciales).pack(side="left", padx=(0, 5))
-        tk.Button(f_ab, text="Auto-detectar en Descargas", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=9, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                  command=self._autodetectar_credenciales).pack(side="left", padx=(0, 5))
-        tk.Button(f_ab, text="Pegar JSON", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=9, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                  command=self._pegar_credenciales).pack(side="left", padx=(0, 5))
+        self._btn(f_ab, "Importar JSON…", self._importar_credenciales, padx=9).pack(side="left", padx=(0, 5))
+        self._btn(f_ab, "Auto-detectar en Descargas", self._autodetectar_credenciales, padx=9).pack(side="left", padx=(0, 5))
+        self._btn(f_ab, "Pegar JSON", self._pegar_credenciales, padx=9).pack(side="left", padx=(0, 5))
         self.btn_conectar = tk.Button(f_ab, text="Conectar cuenta", bg=c["accent"], fg="#FFFFFF",
                                       relief="flat", padx=11, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
                                       command=self._conectar_google)
         self.btn_conectar.pack(side="left", padx=(0, 5))
-        tk.Button(f_ab, text="Guía OAuth", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=9, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                  command=self._mostrar_guia_oauth).pack(side="left", padx=(0, 5))
-        self.btn_desconectar = tk.Button(f_ab, text="Desconectar", bg="#262C36" if self.oscuro else "#E5E7EB",
-                                         fg=c["err"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                                         padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                                         command=self._desconectar)
+        self._btn(f_ab, "Guía OAuth", self._mostrar_guia_oauth, padx=9).pack(side="left", padx=(0, 5))
+        self.btn_desconectar = self._btn(f_ab, "Desconectar", self._desconectar, fg=c["err"], padx=10)
         self.btn_desconectar.pack(side="right")
 
         # Panel 2: Documento actual en Writer
@@ -958,18 +960,9 @@ class GoogleDocsSyncUI:
         tk.Button(f_db, text="Crear nuevo Google Doc y vincular", bg=c["accent"], fg="#FFFFFF",
                   relief="flat", padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
                   command=self._crear_y_vincular).pack(side="left", padx=(0, 6))
-        tk.Button(f_db, text="Sincronizar ahora", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                  command=self._sincronizar_ahora).pack(side="left", padx=(0, 6))
-        tk.Button(f_db, text="Abrir en navegador", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                  command=self._abrir_web).pack(side="left", padx=(0, 6))
-        tk.Button(f_db, text="Desvincular", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["muted"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                  command=self._desvincular).pack(side="right")
+        self._btn(f_db, "Sincronizar ahora", self._sincronizar_ahora).pack(side="left", padx=(0, 6))
+        self._btn(f_db, "Abrir en navegador", self._abrir_web).pack(side="left", padx=(0, 6))
+        self._btn(f_db, "Desvincular", self._desvincular, fg=c["muted"]).pack(side="right")
 
         # Panel 3: Biblioteca de Google Docs
         p_lib = tk.Frame(marco, bg=c["panel"], highlightbackground=c["borde"], highlightthickness=1, padx=12, pady=10)
@@ -978,10 +971,7 @@ class GoogleDocsSyncUI:
         f_top.pack(fill="x")
         tk.Label(f_top, text="3. TUS GOOGLE DOCS (VINCULAR O ABRIR EN WRITER)", bg=c["panel"], fg=c["muted"],
                  font=("Segoe UI", 8, "bold"), anchor="w").pack(side="left")
-        tk.Button(f_top, text="Actualizar lista", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=8, pady=2, cursor="hand2", font=("Segoe UI", 8),
-                  command=self._cargar_lista_docs).pack(side="right")
+        self._btn(f_top, "Actualizar lista", self._cargar_lista_docs, font_size=8, padx=8, pady=2).pack(side="right")
 
         f_bus = tk.Frame(p_lib, bg=c["panel"])
         f_bus.pack(fill="x", pady=(6, 6))
@@ -991,10 +981,7 @@ class GoogleDocsSyncUI:
                        highlightbackground=c["borde"], highlightthickness=1, font=("Segoe UI", 9))
         ent.pack(side="left", fill="x", expand=True, ipady=3)
         ent.bind("<Return>", lambda _e: self._cargar_lista_docs())
-        tk.Button(f_bus, text="Buscar", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=10, pady=3, cursor="hand2", font=("Segoe UI", 8),
-                  command=self._cargar_lista_docs).pack(side="left", padx=(6, 0))
+        self._btn(f_bus, "Buscar", self._cargar_lista_docs, font_size=8, padx=10, pady=3).pack(side="left", padx=(6, 0))
 
         self.listbox = tk.Listbox(
             p_lib, bg="#121519" if self.oscuro else "#FFFFFF", fg=c["fg"],
@@ -1007,10 +994,7 @@ class GoogleDocsSyncUI:
 
         f_lb = tk.Frame(p_lib, bg=c["panel"])
         f_lb.pack(fill="x")
-        tk.Button(f_lb, text="Vincular este Google Doc al documento actual", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9),
-                  command=self._vincular_seleccionado).pack(side="left", padx=(0, 6))
+        self._btn(f_lb, "Vincular este Google Doc al documento actual", self._vincular_seleccionado).pack(side="left", padx=(0, 6))
         tk.Button(f_lb, text="Descargar y abrir en Writer", bg=c["accent"], fg="#FFFFFF",
                   relief="flat", padx=12, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
                   command=self._abrir_seleccionado_en_writer).pack(side="left")
@@ -1057,15 +1041,15 @@ class GoogleDocsSyncUI:
         est = resumen_estado_para_hud(self.doc_key, self.base_dir)
         if est["conectado"]:
             em = est["email"] or "Cuenta conectada"
-            self.lbl_cuenta.configure(text=f"● {em}", fg=self.c["ok"])
+            self.lbl_cuenta.configure(text=f"● {em}", fg=self.c["ok"], bg=self.c["ok_soft"])
             if hasattr(self, "lbl_auth_info"):
                 self.lbl_auth_info.configure(text=f"Conectado como {em}. Listo para sincronizar en vivo.")
         elif est["configurado"]:
-            self.lbl_cuenta.configure(text="○ Falta iniciar sesión", fg=self.c["warn"])
+            self.lbl_cuenta.configure(text="○ Falta iniciar sesión", fg=self.c["warn"], bg=self.c["warn_soft"])
             if hasattr(self, "lbl_auth_info"):
                 self.lbl_auth_info.configure(text="Credenciales importadas. Haz clic en «Conectar cuenta de Google».")
         else:
-            self.lbl_cuenta.configure(text="○ Sin configurar", fg=self.c["muted"])
+            self.lbl_cuenta.configure(text="○ Sin configurar", fg=self.c["muted"], bg=self.c["surface"])
             if hasattr(self, "lbl_auth_info"):
                 self.lbl_auth_info.configure(
                     text="Paso único: descarga tu OAuth Desktop 'client_secret_*.json' en Google Cloud Console e impórtalo aquí."

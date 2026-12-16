@@ -66,9 +66,9 @@ class AuditorProsaApp:
 
         if self.oscuro:
             self.c = {
-                "bg": "#16191D", "panel": "#1E2228", "borde": "#313742",
-                "fg": "#E6E9EF", "muted": "#9AA4B2", "hover": "#28303D",
-                "accent": "#2563EB", "bar_corta": "#34D399", "bar_media": "#60A5FA", "bar_larga": "#F472B6",
+                "bg": "#15181D", "panel": "#1E2228", "borde": "#353C49",
+                "fg": "#EEF1F6", "muted": "#9AA4B4", "hover": "#2B3240",
+                "accent": "#3B82F6", "bar_corta": "#34D399", "bar_media": "#60A5FA", "bar_larga": "#F472B6",
             }
         else:
             self.c = {
@@ -85,8 +85,24 @@ class AuditorProsaApp:
         c = self.c
         self.root.title("Aquarius — Auditor de Prosa (No destructivo)")
         self.root.configure(bg=c["bg"])
-        self.root.geometry("760x600")
+        self.root.geometry("760x610")
         self.root.minsize(640, 480)
+
+        try:
+            st = ttk.Style(self.root)
+            st.theme_use("clam")
+            st.configure(
+                "Vertical.TScrollbar",
+                troughcolor=c["panel"],
+                background=c["borde"],
+                bordercolor=c["panel"],
+                arrowcolor=c["muted"],
+                lightcolor=c["borde"],
+                darkcolor=c["borde"],
+            )
+            st.map("Vertical.TScrollbar", background=[("active", c["muted"])])
+        except Exception:
+            pass
 
         marco = tk.Frame(self.root, bg=c["bg"], highlightbackground=c["borde"], highlightthickness=1)
         marco.pack(fill="both", expand=True, padx=8, pady=8)
@@ -107,8 +123,17 @@ class AuditorProsaApp:
         self.lbl_resumen = tk.Label(tarj, text="Analizando…", bg=c["panel"], fg=c["fg"],
                                     font=("Segoe UI", 9), anchor="w", justify="left")
         self.lbl_resumen.pack(fill="x")
+        leg = tk.Frame(tarj, bg=c["panel"])
+        leg.pack(fill="x", pady=(6, 2))
+        tk.Label(leg, text="Ritmo por oración:", bg=c["panel"], fg=c["muted"],
+                 font=("Segoe UI", 7, "bold")).pack(side="left", padx=(0, 8))
+        for col_l, txt_l in ((c["bar_corta"], "■ ≤8 cortas"),
+                             (c["bar_media"], "■ 9–20 medias"),
+                             (c["bar_larga"], "■ >20 largas")):
+            tk.Label(leg, text=txt_l, bg=c["panel"], fg=col_l,
+                     font=("Segoe UI", 7, "bold")).pack(side="left", padx=(0, 10))
         self.canvas_ritmo = tk.Canvas(tarj, height=44, bg=c["panel"], highlightthickness=0, bd=0)
-        self.canvas_ritmo.pack(fill="x", pady=(6, 0))
+        self.canvas_ritmo.pack(fill="x", pady=(2, 0))
 
         # Barra de filtros
         filt = tk.Frame(marco, bg=c["bg"])
@@ -251,8 +276,14 @@ class AuditorProsaApp:
             widgets = (fila, badge, lbl, lbl_f) if lbl_f is not None else (fila, badge, lbl)
             for wg in widgets:
                 wg.bind("<Button-1>", lambda _e, item=h: self._ir_a(item))
-                wg.bind("<Enter>", lambda _e, f=fila: f.configure(highlightbackground=c["accent"]))
-                wg.bind("<Leave>", lambda _e, f=fila: f.configure(highlightbackground=c["borde"]))
+                wg.bind("<Enter>", lambda _e, f=fila, ws=widgets[1:]: (
+                    f.configure(bg=c["hover"], highlightbackground=c["accent"]),
+                    [w.configure(bg=c["hover"]) for w in ws if w is not badge],
+                ))
+                wg.bind("<Leave>", lambda _e, f=fila, ws=widgets[1:]: (
+                    f.configure(bg=c["panel"], highlightbackground=c["borde"]),
+                    [w.configure(bg=c["panel"]) for w in ws if w is not badge],
+                ))
 
     def _ir_a(self, item):
         _enviar_cmd(self.ruta_cmd, {
@@ -270,10 +301,10 @@ class VisorDiffApp:
         self.root = root
         with open(ruta_datos, encoding="utf-8") as f:
             self.datos = json.load(f)
-        bg = "#16191D" if oscuro else "#F3F4F6"
+        bg = "#15181D" if oscuro else "#F3F4F6"
         panel = "#1E2228" if oscuro else "#FFFFFF"
-        borde = "#313742" if oscuro else "#D0D7DE"
-        fg = "#E6E9EF" if oscuro else "#1F2328"
+        borde = "#353C49" if oscuro else "#D0D7DE"
+        fg = "#EEF1F6" if oscuro else "#1F2328"
 
         root.title(f"Aquarius — Diff de Snapshot ({self.datos.get('documento', '')})")
         root.configure(bg=bg)

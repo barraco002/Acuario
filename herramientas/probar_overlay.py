@@ -923,14 +923,15 @@ def main():
 
                 _ok13 = (
                     _vis13 and _top13 and _noact13
+                    and _rc13.left > 0 and _rc13.top > 100
                     and (_rc_open13.bottom - _rc_open13.top) > (_rc13.bottom - _rc13.top) + 100
                     and _fg_open != _h_hud13
                     and _pal_ok13
                 )
                 res(_ok13, "O13",
-                    "matriz visible (--visible): TOPMOST, NOACTIVATE, menu desplegable, paleta y DPI=%d sin robar foco" % _dpi13,
-                    "vis=%s top=%s noact=%s h=%d->%d fg_robo=%s pal=%s" % (
-                        _vis13, _top13, _noact13,
+                    "matriz visible (--visible): TOPMOST, NOACTIVATE, anclado (%d,%d), menu desplegable, paleta y DPI=%d sin robar foco" % (_rc13.left, _rc13.top, _dpi13),
+                    "vis=%s top=%s noact=%s xy=(%d,%d) h=%d->%d fg_robo=%s pal=%s" % (
+                        _vis13, _top13, _noact13, _rc13.left, _rc13.top,
                         _rc13.bottom - _rc13.top, _rc_open13.bottom - _rc_open13.top,
                         _fg_open == _h_hud13, _pal_ok13))
             finally:

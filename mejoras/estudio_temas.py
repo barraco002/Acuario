@@ -258,7 +258,7 @@ def construir_paleta_completa(
         "ButtonColor": btn_bg,
         "ButtonTextColor": chrome_fg,
         "AccentColor": accent_hex,
-        "DisabledColor": base_bg,
+        "DisabledColor": disabled_fg,
         "DisabledTextColor": disabled_fg,
         "ShadowColor": shadow_hex,
         "SeparatorColor": sep_col,
@@ -285,31 +285,49 @@ def construir_paleta_completa(
     # Colores del HUD Aquarius (siempre nítidos y legibles sobre Windows 10)
     if oscuro:
         ov_bg = mezclar_hex(chrome_bg, "#FFFFFF", 0.04)
+        ov_sup = mezclar_hex(ov_bg, "#FFFFFF", 0.06)
         ov_borde = mezclar_hex(chrome_bg, "#FFFFFF", 0.22)
         ov_texto = "#9FE3D6" if app_bg == "#0D141B" else "#F3F4F6"
         ov_fila = chrome_fg
         ov_hover = mezclar_hex(ov_bg, accent_hex, 0.30)
+        ov_accent_soft = mezclar_hex(ov_bg, accent_hex, 0.24)
+        ov_ok = "#34D399"
+        ov_ok_soft = "#17342C"
+        ov_warn = "#FBBF24"
+        ov_warn_soft = "#3A2C16"
         ov_sprint = mezclar_hex(chrome_fg, ov_bg, 0.32)
         ov_prog_bg = mezclar_hex(ov_bg, "#FFFFFF", 0.12)
         ov_prog_fg = accent_hex if contraste_wcag(accent_hex, ov_bg) >= 3.0 else "#60A5FA"
     else:
         ov_bg = "#FFFFFF"
+        ov_sup = "#F3F5F8"
         ov_borde = border_hex if contraste_wcag(border_hex, "#FFFFFF") >= 1.4 else "#B8C0CC"
         ov_texto = accent_hex if contraste_wcag(accent_hex, "#FFFFFF") >= 4.5 else "#185ABD"
         ov_fila = "#1F2328"
         ov_hover = mezclar_hex("#FFFFFF", accent_hex, 0.12)
+        ov_accent_soft = mezclar_hex("#FFFFFF", accent_hex, 0.16)
+        ov_ok = "#047857"
+        ov_ok_soft = "#DDF4EA"
+        ov_warn = "#B45309"
+        ov_warn_soft = "#FEF3C7"
         ov_sprint = "#57606A"
         ov_prog_bg = "#E5E7EB"
         ov_prog_fg = accent_hex
 
     overlay = {
         "fondo": ov_bg,
+        "superficie": ov_sup,
         "borde": ov_borde,
         "texto": ov_texto,
         "fila": ov_fila,
         "muted": ov_sprint,
         "hover": ov_hover,
         "accent": accent_hex,
+        "accent_soft": ov_accent_soft,
+        "ok": ov_ok,
+        "ok_soft": ov_ok_soft,
+        "warn": ov_warn,
+        "warn_soft": ov_warn_soft,
         "sprint": ov_sprint,
         "progress_bg": ov_prog_bg,
         "progress_fg": ov_prog_fg,
@@ -664,17 +682,46 @@ class EstudioVisualApp:
 
     def _construir_ui(self):
         tk = self.tk
-        BG = "#16191D"
+        BG = "#15181D"
         PANEL = "#1E2228"
-        BORDE = "#313742"
-        FG = "#E6E9EF"
-        MUTED = "#9AA4B2"
-        ACENTO = "#2563EB"
+        BORDE = "#353C49"
+        FG = "#EEF1F6"
+        MUTED = "#9AA4B4"
+        ACENTO = "#3B82F6"
 
         self.root.title("Aquarius Powerhouse — Estudio Visual y Página")
         self.root.configure(bg=BG)
-        self.root.geometry("920x620")
-        self.root.minsize(840, 560)
+        self.root.geometry("960x700")
+        self.root.minsize(880, 620)
+
+        try:
+            st = self.ttk.Style(self.root)
+            st.theme_use("clam")
+            st.configure(
+                "TCombobox",
+                fieldbackground="#121519",
+                background="#262C36",
+                foreground=FG,
+                arrowcolor=MUTED,
+                bordercolor=BORDE,
+                lightcolor=BORDE,
+                darkcolor=BORDE,
+                selectbackground=ACENTO,
+                selectforeground="#FFFFFF",
+                padding=4,
+            )
+            st.map(
+                "TCombobox",
+                fieldbackground=[("readonly", "#121519")],
+                foreground=[("readonly", FG)],
+                background=[("active", "#303846"), ("readonly", "#262C36")],
+            )
+            self.root.option_add("*TCombobox*Listbox*Background", PANEL)
+            self.root.option_add("*TCombobox*Listbox*Foreground", FG)
+            self.root.option_add("*TCombobox*Listbox*selectBackground", ACENTO)
+            self.root.option_add("*TCombobox*Listbox*selectForeground", "#FFFFFF")
+        except Exception:
+            pass
 
         # Marco exterior 1px nítido Win10
         marco = tk.Frame(self.root, bg=BG, highlightbackground=BORDE, highlightthickness=1)
@@ -710,9 +757,10 @@ class EstudioVisualApp:
         tk.Label(col_cen, text="VISTA PREVIA EN VIVO (ESCRITORIO / HOJA / BORDE)", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 8, "bold"), anchor="w", padx=12, pady=8).pack(fill="x")
 
-        self.canvas = tk.Canvas(col_cen, height=220, bg="#111316", highlightthickness=1,
+        self.canvas = tk.Canvas(col_cen, height=230, bg="#111316", highlightthickness=1,
                                 highlightbackground=BORDE, bd=0)
         self.canvas.pack(fill="x", padx=12, pady=(0, 10))
+        self.canvas.bind("<Configure>", lambda _e: self._redibujar_preview())
 
         grid_col = tk.Frame(col_cen, bg=PANEL)
         grid_col.pack(fill="x", padx=12, pady=4)
@@ -802,7 +850,7 @@ class EstudioVisualApp:
 
         # Barra inferior de acciones
         pie = tk.Frame(marco, bg=PANEL, highlightbackground=BORDE, highlightthickness=1, padx=12, pady=8)
-        pie.pack(fill="x", padx=8, pady=(6, 8))
+        pie.pack(side="bottom", fill="x", padx=8, pady=(6, 8), before=cuerpo)
         self.lbl_estado = tk.Label(pie, text="Listo.", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
         self.lbl_estado.pack(side="left")
 
@@ -821,19 +869,25 @@ class EstudioVisualApp:
         for w in self.lista_paletas_frame.winfo_children():
             w.destroy()
         for item in listar_temas(self.ruta_temas):
-            fila = tk.Frame(self.lista_paletas_frame, bg="#232830" if item["id"] == self.tema_actual_id else "#1E2228",
-                            highlightbackground="#3B82F6" if item["id"] == self.tema_actual_id else "#282D36",
+            sel = item["id"] == self.tema_actual_id
+            bg0 = "#232830" if sel else "#1E2228"
+            bg_hov = "#2A303B"
+            fila = tk.Frame(self.lista_paletas_frame, bg=bg0,
+                            highlightbackground="#3B82F6" if sel else "#282D36",
                             highlightthickness=1, cursor="hand2")
             fila.pack(fill="x", pady=2, padx=2)
             sw = tk.Canvas(fila, width=28, height=16, bg=item["swatch_bg"], highlightthickness=1,
                            highlightbackground=item["swatch_border"], bd=0)
             sw.create_rectangle(14, 2, 26, 14, fill=item["swatch_doc"], outline=item["swatch_border"])
             sw.pack(side="left", padx=6, pady=4)
-            lbl = tk.Label(fila, text=item["label"], bg=fila["bg"], fg="#E6E9EF",
-                           font=("Segoe UI", 9), anchor="w")
+            lbl = tk.Label(fila, text=item["label"], bg=bg0, fg="#EEF1F6" if sel else "#D5DCE6",
+                           font=("Segoe UI", 9, "bold" if sel else "normal"), anchor="w")
             lbl.pack(side="left", fill="x", expand=True)
             for widget in (fila, sw, lbl):
                 widget.bind("<Button-1>", lambda _e, tid=item["id"]: self._seleccionar_tema(tid))
+                if not sel:
+                    widget.bind("<Enter>", lambda _e, f=fila, l=lbl: (f.configure(bg=bg_hov), l.configure(bg=bg_hov)))
+                    widget.bind("<Leave>", lambda _e, f=fila, l=lbl, b=bg0: (f.configure(bg=b), l.configure(bg=b)))
 
     def _seleccionar_tema(self, tid):
         self.tema_actual_id = tid
@@ -875,32 +929,60 @@ class EstudioVisualApp:
         accent = normalizar_hex(self.var_accent.get(), "#2B6CB0")
         osc = bool(self.var_oscuro.get())
 
-        w = max(340, c.winfo_width() or 360)
-        h = 220
+        w = max(340, c.winfo_width() or 380)
+        h = 230
         # Escritorio
         c.create_rectangle(0, 0, w, h, fill=app_bg, outline="")
-        # Cinta simulada superior
+
+        # Cinta simulada superior con pill WCAG
         rib_bg = mezclar_hex(app_bg, "#FFFFFF", 0.06 if osc else 0.7)
         rib_fg = "#E6E9EF" if osc else "#1F2328"
         c.create_rectangle(0, 0, w, 34, fill=rib_bg, outline="")
         c.create_line(0, 34, w, 34, fill=border)
         c.create_rectangle(10, 8, 66, 26, fill=accent, outline="")
         c.create_text(38, 17, text="Inicio", fill="#FFFFFF", font=("Segoe UI", 8, "bold"))
-        c.create_text(100, 17, text="Insertar   Diseño   Revisar", fill=rib_fg, font=("Segoe UI", 8))
+        c.create_text(78, 17, anchor="w", text="Insertar   Diseño", fill=rib_fg, font=("Segoe UI", 8))
 
-        # Sombra y Hoja centrada
-        pad_x = 54
-        x1, y1, x2, y2 = pad_x, 48, w - pad_x, h - 14
-        sh = mezclar_hex(app_bg, "#000000", 0.45 if osc else 0.20)
-        c.create_rectangle(x1 + 4, y1 + 4, x2 + 4, y2 + 4, fill=sh, outline="")
+        ratio = contraste_wcag(font_fg, doc_bg)
+        if ratio >= 7.0:
+            nivel, wcag_bg, wcag_fg = "AAA", "#17342C" if osc else "#DDF4EA", "#34D399" if osc else "#047857"
+        elif ratio >= 4.5:
+            nivel, wcag_bg, wcag_fg = "AA", "#1E3250" if osc else "#E1ECFA", "#60A5FA" if osc else "#185ABD"
+        else:
+            nivel, wcag_bg, wcag_fg = "Bajo", "#3A2C16" if osc else "#FEF3C7", "#FBBF24" if osc else "#B45309"
+        pill_txt = "Tinta/Hoja %.1f:1 · %s" % (ratio, nivel)
+        c.create_rectangle(w - 144, 7, w - 8, 27, fill=wcag_bg, outline=wcag_fg)
+        c.create_text(w - 76, 17, text=pill_txt, fill=wcag_fg, font=("Segoe UI", 7, "bold"))
+
+        # Sombra sutil multi-paso y Hoja centrada
+        pad_x = 46
+        x1, y1, x2, y2 = pad_x, 46, w - pad_x, h - 22
+        sh1 = mezclar_hex(app_bg, "#000000", 0.30 if osc else 0.12)
+        sh2 = mezclar_hex(app_bg, "#000000", 0.50 if osc else 0.22)
+        c.create_rectangle(x1 + 5, y1 + 5, x2 + 5, y2 + 5, fill=sh1, outline="")
+        c.create_rectangle(x1 + 2, y1 + 3, x2 + 2, y2 + 3, fill=sh2, outline="")
         c.create_rectangle(x1, y1, x2, y2, fill=doc_bg, outline=border, width=1)
+        tit_col = accent if contraste_wcag(accent, doc_bg) >= 3.0 else font_fg
         c.create_text(x1 + 18, y1 + 22, anchor="w", text="Capítulo I — El umbral",
-                      fill=accent if contraste_wcag(accent, doc_bg) >= 3.0 else font_fg,
-                      font=("Georgia", 11, "bold"))
-        c.create_text(x1 + 18, y1 + 52, anchor="nw", width=(x2 - x1 - 36),
+                      fill=tit_col, font=("Georgia", 11, "bold"))
+        c.create_text(x1 + 18, y1 + 48, anchor="nw", width=(x2 - x1 - 36),
                       text="—La diferencia entre escritorio y hoja define el ritmo de lectura —dijo ella, "
                            "observando el borde nítido del papel.",
                       fill=font_fg, font=("Georgia", 9))
+
+        # Mini cápsula HUD flotante Aquarius en la parte inferior
+        ov_bg = mezclar_hex(app_bg, "#FFFFFF", 0.08) if osc else "#FFFFFF"
+        ov_bd = mezclar_hex(app_bg, "#FFFFFF", 0.22) if osc else "#B8C0CC"
+        ov_fg = "#F3F6FA" if osc else "#1F2328"
+        ov_mut = "#9AA4B4" if osc else "#57606A"
+        cw = min(226, w - 40)
+        cx1 = (w - cw) // 2
+        cy1, cy2 = h - 32, h - 8
+        c.create_rectangle(cx1, cy1, cx1 + cw, cy2, fill=ov_bg, outline=ov_bd, width=1)
+        c.create_text(cx1 + 14, (cy1 + cy2) // 2, anchor="w", text="1.240 palabras ▾",
+                      fill=ov_fg, font=("Segoe UI", 8, "bold"))
+        c.create_text(cx1 + cw - 12, (cy1 + cy2) // 2, anchor="e", text="▸ Sprint  |  ○ Docs  |  Aquarius",
+                      fill=ov_mut, font=("Segoe UI", 7))
 
     def _construir_datos_actuales(self, pid=None, label=None):
         return construir_paleta_completa(
