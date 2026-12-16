@@ -513,6 +513,31 @@ def main():
             "dl=%s mig=%s sp=%s/%s tl=%s ev=%d->%d" % (
                 bool(hallado16), bool(v_new16), p_min16[:2], p_pal16[:2], tl_m, len(drifts_pre16), len(drifts_post16)))
 
+    # ---------------- PH17: progreso del dia (+N hoy) exacto, persistente y sin negativos ----------------
+    with tempfile.TemporaryDirectory(prefix="ph17-") as td17:
+        f17 = getattr(hp, "actualizar_progreso_hoy", None)
+        try:
+            e0, p0 = f17(None, 500, "2026-12-16", rebasar=True)
+            e1, p1 = f17(e0, 620, "2026-12-16")
+            e2, p2 = f17(e1, 590, "2026-12-16")
+            e3, p3 = f17(e2, 10, "2026-12-16")
+            e4, p4 = f17(e3, 2000, "2026-12-16", rebasar=True)
+            e5, p5 = f17(e4, 2005, "2026-12-16")
+            e6, p6 = f17(e5, 2005, "2026-12-17", palabras_hist=0)
+            e7, p7 = f17(None, 1000, "2026-12-17", palabras_hist=300)
+            ok_ph17 = (
+                (p0, p1, p2, p3, p4, p5) == (0, 120, 90, 0, 0, 5)
+                and p6 == 0 and e6["fecha"] == "2026-12-17"
+                and p7 == 300 and e7["ultimo_total"] == 1000
+            )
+        except Exception as e17:
+            ok_ph17 = False
+            e6 = repr(e17)[:160]
+            p7 = None
+        res(ok_ph17, "PH17",
+            "Progreso del dia: abrir no suma, delta neto, sin negativos, persiste al reabrir y se reinicia al cambiar la fecha",
+            "e6=%r p7=%r" % (e6, p7))
+
     print("Resumen powerhouse: %d FAIL" % fallos)
     return fallos
 

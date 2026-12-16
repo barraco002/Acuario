@@ -831,6 +831,54 @@ def main():
     except Exception as _e34:
         res(False, "O34", "UndoContext perezoso en normalizar_tipografia_doc", repr(_e34)[:200])
 
+    # O35: colocacion de la capsula: abajo-izquierda por defecto, anclada al borde inferior y acotada
+    try:
+        _calc35 = getattr(ov, "calcular_posicion_hud", None)
+        _rc35 = (80, 80, 1160, 800)
+        _work35 = (0, 0, 1440, 900)
+        _x35, _y35 = _calc35(_rc35, _work35, 360, 40, "izquierda", 30)
+        _ok35 = (_x35 == _rc35[0] + 18 and _y35 + 40 == _rc35[3] - 14 - 30)
+        _x35c, _ = _calc35(_rc35, _work35, 360, 40, "centro", 30)
+        _ok35 = _ok35 and (_x35c == _rc35[0] + ((_rc35[2] - _rc35[0]) - 360) // 2)
+        _x35d, _ = _calc35(_rc35, _work35, 360, 40, "derecha", 30)
+        _ok35 = _ok35 and (_x35d == _rc35[2] - 360 - 24)
+        _x35n, _y35n = _calc35((-500, -300, 400, 200), _work35, 360, 40, "izquierda", 30)
+        _ok35 = _ok35 and _x35n >= 6 and _y35n >= 6
+        res(_ok35, "O35",
+            "colocacion HUD: izquierda por defecto sobre el margen, anclada abajo y sin salirse de pantalla",
+            "izq=(%d,%d) centro=%d der=%d borde=(%d,%d)" % (_x35, _y35, _x35c, _x35d, _x35n, _y35n))
+    except Exception as _e35:
+        res(False, "O35", "colocacion HUD", repr(_e35)[:200])
+
+    # O36: el menu crece hacia arriba con el borde inferior fijo y alineado a la izquierda
+    try:
+        _calc36 = getattr(ov, "calcular_posicion_hud", None)
+        _rc36 = (80, 80, 1160, 800)
+        _work36 = (0, 0, 1440, 900)
+        _xa36, _ya36 = _calc36(_rc36, _work36, 352, 34, "izquierda", 30)
+        _xb36, _yb36 = _calc36(_rc36, _work36, 352, 420, "izquierda", 30)
+        _ok36 = (_xa36 == _xb36 and _yb36 < _ya36
+                 and (_ya36 + 34) == (_yb36 + 420))
+        res(_ok36, "O36",
+            "menu desplegable: crece hacia arriba con el borde inferior fijo y alineado a la izquierda",
+            "capsula=(%d,%d) menu=(%d,%d) bordes=%d/%d" % (
+                _xa36, _ya36, _xb36, _yb36, _ya36 + 34, _yb36 + 420))
+    except Exception as _e36:
+        res(False, "O36", "menu desplegable hacia arriba", repr(_e36)[:200])
+
+    # O37: controles rapidos de Sprint en la capsula (pausa/reanudar/cancelar)
+    try:
+        import time as _tm37
+        _act37 = {"inicio_ts": _tm37.time() - 60, "ganadas": 120, "meta_min": 25, "pausado": False}
+        _pau37 = dict(_act37, pausado=True)
+        _ok37 = (ov.controles_sprint(_act37) == ("\u23f8", "sprint_pausar", True)
+                 and ov.controles_sprint(_pau37) == ("\u25b6", "sprint_pausar", True)
+                 and ov.controles_sprint(None) == (None, None, False))
+        res(_ok37, "O37", "Sprint en la capsula: pausa/reanudar segun estado y cancelar solo si hay sprint",
+            "act=%r pau=%r" % (ov.controles_sprint(_act37), ov.controles_sprint(_pau37)))
+    except Exception as _e37:
+        res(False, "O37", "controles rapidos de Sprint", repr(_e37)[:200])
+
     # O13: matriz visible real y autocontenida (verifica z-order TOPMOST, NOACTIVATE, DPI y foco)
     if a.visible:
         try:
@@ -891,6 +939,8 @@ def main():
                 _vis13 = bool(_u13.IsWindowVisible(_h_hud13))
                 _rc13 = _wt13.RECT()
                 _u13.GetWindowRect(_h_hud13, _ct13.byref(_rc13))
+                _rc_host13 = _wt13.RECT()
+                _u13.GetWindowRect(_h_host13, _ct13.byref(_rc_host13))
                 _fg_antes = int(_u13.GetForegroundWindow() or 0)
 
                 # Expandir y cerrar menu desplegable sin robar foco al host ni al escritorio
@@ -901,6 +951,20 @@ def main():
                 _fg_open = int(_u13.GetForegroundWindow() or 0)
                 _p13.alternar_menu()
                 _host13.update()
+
+                # Sprint activo: controles rapidos visibles en la capsula, sin cambiar el foco
+                _p13.datos = dict(_p13.datos or {}, sprint={
+                    "inicio_ts": _tm13.time() - 30, "ganadas": 10,
+                    "meta_min": 25, "pausado": False})
+                _p13._actualizar_sprint_chip(forzar=True)
+                _host13.update()
+                # winfo_manager (pack) y no ismapped: el tick periódico puede retirar la
+                # ventana si Writer no está al frente y enmascarar el resultado.
+                _ok_ctl13 = (_p13.btn_sprint_ctl.winfo_manager() == "pack"
+                             and _p13.btn_sprint_ctl.cget("text") == "\u23f8"
+                             and _p13.btn_sprint_cancel.winfo_manager() == "pack")
+                _fg_ctl13 = int(_u13.GetForegroundWindow() or 0)
+                _fuente13 = str(_p13.etiqueta.cget("font"))
 
                 # PaletaComandos: abrir, filtrar fuzzy y cerrar limpiamente
                 _p13.abrir_paleta()
@@ -924,16 +988,30 @@ def main():
                 _ok13 = (
                     _vis13 and _top13 and _noact13
                     and _rc13.left > 0 and _rc13.top > 100
+                    # F1.1: pegada al borde izquierdo de la ventana de Writer y sobre la barra de estado
+                    and _rc13.left >= _rc_host13.left
+                    and _rc13.left <= _rc_host13.left + 40
+                    and _rc13.bottom <= _rc_host13.bottom
+                    and _rc13.bottom >= _rc_host13.bottom - 90
+                    # F1.3: el menu crece hacia arriba, con borde inferior fijo y alineado a la izquierda
                     and (_rc_open13.bottom - _rc_open13.top) > (_rc13.bottom - _rc13.top) + 100
-                    and _fg_open != _h_hud13
+                    and abs(_rc_open13.bottom - _rc13.bottom) <= 2
+                    and _rc_open13.left == _rc13.left
+                    # F1.2/F1.4: cifra legible y controles rapidos de Sprint sin robar foco
+                    and "12" in _fuente13
+                    and _ok_ctl13
+                    and _fg_open != _h_hud13 and _fg_ctl13 != _h_hud13
                     and _pal_ok13
                 )
                 res(_ok13, "O13",
-                    "matriz visible (--visible): TOPMOST, NOACTIVATE, anclado (%d,%d), menu desplegable, paleta y DPI=%d sin robar foco" % (_rc13.left, _rc13.top, _dpi13),
-                    "vis=%s top=%s noact=%s xy=(%d,%d) h=%d->%d fg_robo=%s pal=%s" % (
+                    "matriz visible (--visible): TOPMOST, NOACTIVATE, anclado abajo-izquierda (%d,%d), menu arriba, Sprint, paleta y DPI=%d sin robar foco" % (_rc13.left, _rc13.top, _dpi13),
+                    "vis=%s top=%s noact=%s xy=(%d,%d) host=(%d,%d,%d,%d) h=%d->%d abajo=%d/%d izq=%d/%d fuente=%r ctl=%s fg_robo=%s/%s pal=%s" % (
                         _vis13, _top13, _noact13, _rc13.left, _rc13.top,
+                        _rc_host13.left, _rc_host13.top, _rc_host13.right, _rc_host13.bottom,
                         _rc13.bottom - _rc13.top, _rc_open13.bottom - _rc_open13.top,
-                        _fg_open == _h_hud13, _pal_ok13))
+                        _rc13.bottom, _rc_open13.bottom, _rc13.left, _rc_open13.left,
+                        _fuente13, _ok_ctl13,
+                        _fg_open == _h_hud13, _fg_ctl13 == _h_hud13, _pal_ok13))
             finally:
                 _sh13.rmtree(_td13, ignore_errors=True)
         except Exception as _e13:

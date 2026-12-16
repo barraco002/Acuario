@@ -837,6 +837,28 @@ def resumen_sesiones_hoy(ruta_jsonl, fecha=None):
     }
 
 
+def actualizar_progreso_hoy(estado, total_palabras, fecha=None, rebasar=False, palabras_hist=0):
+    """Progreso de palabras de HOY a partir del total actual del documento.
+
+    estado: dict persistido {"fecha", "palabras", "ultimo_total"} o None.
+    - Abrir un archivo que ya tenia texto no suma nada: la primera lectura
+      (rebasar=True) solo fija la base en el total actual.
+    - Cada lectura suma el delta neto; borrar resta pero nunca baja de 0.
+    - Al cambiar la fecha se reinicia; palabras_hist rescata lo ya escrito hoy
+      cuando todavia no existe el archivo del dia.
+    Devuelve (estado_nuevo, palabras_hoy).
+    """
+    hoy = fecha or datetime.datetime.now().strftime("%Y-%m-%d")
+    total = max(0, int(total_palabras or 0))
+    prev = dict(estado or {})
+    mismo_dia = prev.get("fecha") == hoy and "ultimo_total" in prev
+    palabras_prev = (max(0, int(prev.get("palabras", 0))) if mismo_dia
+                     else max(0, int(palabras_hist or 0)))
+    base = total if (rebasar or not mismo_dia) else int(prev.get("ultimo_total", total))
+    palabras = max(0, palabras_prev + (total - base))
+    return ({"fecha": hoy, "palabras": palabras, "ultimo_total": total}, palabras)
+
+
 # ------------------------------------------------------------------ Análisis incremental O(1) para manuscritos largos
 
 class AnalizadorIncrementalProsa:

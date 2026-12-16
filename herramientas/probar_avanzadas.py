@@ -1697,6 +1697,83 @@ def main():
             except Exception:
                 pass
 
+        # ---------------- A56: conteo real en espanol y +N hoy (F2) ----------------
+        import json as _json56
+        import time as _t56
+        doc56 = lo.abrir_oculto(ctx, "private:factory/swriter")
+        tmp56 = os.path.join(TMP_DIR, "f2-conteo")
+        os.makedirs(tmp56, exist_ok=True)
+        ruta_json56 = os.path.join(tmp56, "contador-metricas.json")
+        ruta_met56 = os.path.join(tmp56, "contador-metrica.txt")
+        ruta_hoy56 = os.path.join(tmp56, "progreso-hoy.json")
+        for _r56 in (ruta_json56, ruta_hoy56):
+            try:
+                os.remove(_r56)
+            except OSError:
+                pass
+        with open(ruta_met56, "w", encoding="utf-8") as f56:
+            f56.write("palabras")
+
+        def _leer56():
+            _t56.sleep(0.55)
+            with open(ruta_json56, encoding="utf-8") as f:
+                return _json56.load(f)
+
+        def _caso56(texto, seleccionar_todo=False):
+            doc56.Text.setString(texto)
+            if seleccionar_todo:
+                vc = doc56.CurrentController.getViewCursor()
+                vc.gotoStart(False)
+                vc.gotoEnd(True)
+            return _leer56()
+
+        ok56 = True
+        det56 = []
+        r_ini56 = None
+        try:
+            # Texto previo ANTES de arrancar el contador: no debe sumarse a hoy.
+            doc56.Text.setString("palabras que ya estaban antes de abrir el contador")
+            r_ini56 = py_user(ctx, "iniciar_contador", doc56, ruta_json56, ruta_met56, False)
+            d56 = _leer56()
+            ok56 = ok56 and d56.get("palabras_hoy") == 0
+            det56.append(("previo", d56.get("palabras_hoy")))
+
+            casos56 = [
+                ("vacio", "", False, 0, 0),
+                ("tildes", "canción niño árbol pingüino", False, 4, 0),
+                ("comillas", 'dijo "hola mundo" y se fue', False, 6, 0),
+                ("guiones", "bien-estar ex-alumno -- raya", False, 4, 0),
+                ("saltos", "uno\n\n\ntres\ncuatro", False, 3, 0),
+                ("pegado", " ".join(["palabra%d" % i for i in range(1000)]), False, 1000, 0),
+                ("seleccion", "uno dos tres cuatro", True, 4, 4),
+            ]
+            for nombre, txt, sel_todo, esp_pal, esp_sel in casos56:
+                d = _caso56(txt, sel_todo)
+                if d.get("palabras") != esp_pal or d.get("sel_palabras", 0) != esp_sel:
+                    ok56 = False
+                    det56.append((nombre, d.get("palabras"), d.get("sel_palabras")))
+            # Borrar todo no deja negativos; luego texto nuevo suma.
+            _caso56("")
+            d56b = _leer56()
+            ok56 = ok56 and d56b.get("palabras_hoy", -1) >= 0
+            _caso56("cinco palabras nuevas para hoy")
+            d56c = _leer56()
+            hoy_final = d56c.get("palabras_hoy")
+            ok56 = ok56 and hoy_final == 5
+            py_user(ctx, "detener_contador")
+            # Reabrir el contador: el acumulado del dia persiste y el texto existente no se suma.
+            doc56.Text.setString("texto existente al reabrir")
+            py_user(ctx, "iniciar_contador", doc56, ruta_json56, ruta_met56, False)
+            d56d = _leer56()
+            ok56 = ok56 and d56d.get("palabras_hoy") == hoy_final
+            det56.append(("tras_reabrir", hoy_final, d56d.get("palabras_hoy")))
+        finally:
+            py_user(ctx, "detener_contador")
+            doc56.close(True)
+        res(ok56 and r_ini56 == "OK", "A56",
+            "Conteo real: vacio/tildes/comillas/guiones/saltos/pegado/seleccion y +N hoy persistente, sin negativos ni texto previo",
+            det56)
+
     print("Resumen avanzadas: %d FAIL" % fallos)
     return fallos
 

@@ -3651,6 +3651,8 @@ class _EscuchaContador(*_CONTADOR_BASES):
             self._doc_titulo = "Sin título"
         self.cache_sin = (None, None)
         self._cache_sin_ts = 0.0
+        # Nueva base de sesion para el documento relevado: no arrastrar el conteo del anterior.
+        self._pal_inicio = None
         try:
             nuevo_doc.addModifyListener(self)
             if self.ctrl is not None:
@@ -3729,7 +3731,8 @@ class _EscuchaContador(*_CONTADOR_BASES):
                     total_pal = len(_RE_PALABRA.findall(_txt_fb))
             except Exception:
                 pass
-        if self._pal_inicio is None:
+        primera_emision = self._pal_inicio is None
+        if primera_emision:
             self._pal_inicio = total_pal
         self._ultimo_pal = total_pal
         try:
@@ -3811,12 +3814,30 @@ class _EscuchaContador(*_CONTADOR_BASES):
             pass
 
         pal_sesion = max(0, total_pal - int(self._pal_inicio or 0))
+        datos_dir = os.path.dirname(os.path.abspath(self.ruta_json))
         pal_hoy_hist = 0
         try:
-            datos_dir = os.path.dirname(os.path.abspath(self.ruta_json))
             hp = _importar_modulo_local("herramientas_prosa")
             if hp is not None:
                 pal_hoy_hist = hp.resumen_sesiones_hoy(os.path.join(datos_dir, "sesiones-escritura.jsonl")).get("palabras_hoy", 0)
+        except Exception:
+            pass
+
+        # Progreso del dia: delta neto real, persistente entre sesiones y sin negativos.
+        pal_hoy = pal_hoy_hist + pal_sesion
+        try:
+            hp = _importar_modulo_local("herramientas_prosa")
+            if hp is not None:
+                ruta_hoy = os.path.join(datos_dir, "progreso-hoy.json")
+                est_hoy = None
+                try:
+                    with open(ruta_hoy, encoding="utf-8") as fh:
+                        est_hoy = json.load(fh)
+                except Exception:
+                    est_hoy = None
+                est_hoy, pal_hoy = hp.actualizar_progreso_hoy(
+                    est_hoy, total_pal, rebasar=primera_emision, palabras_hist=pal_hoy_hist)
+                hp._atomico_escribir_json(ruta_hoy, est_hoy)
         except Exception:
             pass
 
@@ -3828,7 +3849,7 @@ class _EscuchaContador(*_CONTADOR_BASES):
                  "gdocs": gdocs_info,
                  "metrica": metrica, "ts": int(time.time() * 1000),
                  "palabras_sesion": pal_sesion,
-                 "palabras_hoy": pal_hoy_hist + pal_sesion,
+                 "palabras_hoy": int(pal_hoy),
                  "meta_sesion": int(ws_estado.get("session_goal_words", 500)),
                  "workspace": ws_estado.get("workspace", "word"),
                  "theme": ws_estado.get("theme", "word_gris_oscuro"),
