@@ -164,6 +164,17 @@
         {
           "macro": "ExportarAEPUB",
           "label": "Exportar a EPU~B (Lunaria / Calibre)…"
+        },
+        {
+          "separador": true
+        },
+        {
+          "macro": "SincronizarGoogleDocs",
+          "label": "~Sincronizar con Google Docs (Ctrl+Alt+Shift+G)"
+        },
+        {
+          "macro": "AbrirGoogleDocsGestor",
+          "label": "Gestor de ~Google Docs…"
         }
       ]
     },
@@ -664,6 +675,25 @@
     }
   ],
   "states_path": "/org.openoffice.Office.UI.WriterWindowState/UIElements/States",
+  "events_path": "/org.openoffice.Office.Events/ApplicationEvents/Bindings",
+  "xcu_events": [
+    {
+      "event": "OnViewCreated",
+      "url": "vnd.sun.star.script:motor_escritura.py$evento_vista_creada?language=Python&location=user"
+    },
+    {
+      "event": "OnFocus",
+      "url": "vnd.sun.star.script:motor_escritura.py$evento_foco_vista?language=Python&location=user"
+    },
+    {
+      "event": "OnSaveDone",
+      "url": "vnd.sun.star.script:motor_escritura.py$evento_documento_guardado?language=Python&location=user"
+    },
+    {
+      "event": "OnSaveAsDone",
+      "url": "vnd.sun.star.script:motor_escritura.py$evento_documento_guardado?language=Python&location=user"
+    }
+  ],
   "xcu_data_token": {
     "comentario": "El SidebarController lee la visibilidad del blob UserData de swriter/10336: token V2,V = visible, V2,H = oculto (confirmado empiricamente en 26.8.3.1). Solo se toca ese token; la geometria del blob la escribe LibreOffice.",
     "path": "/org.openoffice.Office.Views/Windows/org.openoffice.Office.Views:WindowType['swriter/10336']/UserData",

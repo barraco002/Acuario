@@ -38,6 +38,7 @@ RUTAS_AQUARIUS = (
     "/org.openoffice.Office.UI.ToolbarMode",
     "/org.openoffice.Office.UI.WriterWindowState",
     "/org.openoffice.Office.Accelerators",
+    "/org.openoffice.Office.Events/ApplicationEvents",
 )
 
 XCU_MINIMO = (

@@ -56,6 +56,7 @@ ATAJOS = [  # 8 originales de T4.8 + 3 literarios + contador + Paleta Powerhouse
     ("InsertarSeparadorEscena", "E", S | C | A),
     ("AlternarContador", "C", S | C | A),
     ("AbrirPaletaComandos", "A", C | A),
+    ("SincronizarGoogleDocs", "G", S | C | A),
 ]
 
 
@@ -103,6 +104,9 @@ def entradas_menu(g7):
             ("ExportarPDFParaImprimir", "PDF limpio para imprimir"),
             ("ExportarManuscrito", "PDF manuscrito para enviar"),
             ("ExportarAEPUB", "Exportar a EPU~B (Lunaria / Calibre)…"),
+            None,
+            ("SincronizarGoogleDocs", "~Sincronizar con Google Docs (Ctrl+Alt+Shift+G)"),
+            ("AbrirGoogleDocsGestor", "Gestor de ~Google Docs…"),
         ]),
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraPlantillas", "Plant~illas", plantillas),
         None,
@@ -197,6 +201,7 @@ def ruta_motor_usuario(user_dir):
 
 _EXTRAS_PYTHON = (
     "contador_overlay.py",
+    "gdocs_sync.py",
     "ui_guard.py",
     "ui_manifest.json",
     "aquarius_theme.json",
@@ -205,8 +210,15 @@ _EXTRAS_PYTHON = (
     "auditor_prosa_ui.py",
 )
 
+EVENTOS_APLICACION = (
+    ("OnViewCreated", "vnd.sun.star.script:motor_escritura.py$evento_vista_creada?language=Python&location=user"),
+    ("OnFocus", "vnd.sun.star.script:motor_escritura.py$evento_foco_vista?language=Python&location=user"),
+    ("OnSaveDone", "vnd.sun.star.script:motor_escritura.py$evento_documento_guardado?language=Python&location=user"),
+    ("OnSaveAsDone", "vnd.sun.star.script:motor_escritura.py$evento_documento_guardado?language=Python&location=user"),
+)
 
-def instalar_motor_py(user_dir):
+
+def instalar_motor_py(user_dir, boveda_dir="", datos_dir=""):
     destino = ruta_motor_usuario(user_dir)
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     shutil.copyfile(os.path.join(AQUI, MOTOR_PY), destino)
@@ -214,6 +226,10 @@ def instalar_motor_py(user_dir):
         origen = os.path.join(AQUI, extra)
         if os.path.exists(origen):
             shutil.copyfile(origen, os.path.join(os.path.dirname(destino), extra))
+    if boveda_dir or datos_dir:
+        rutas_cfg = os.path.join(os.path.dirname(destino), "aquarius_paths.json")
+        with open(rutas_cfg, "w", encoding="utf-8") as f:
+            json.dump({"boveda_dir": boveda_dir, "datos_dir": datos_dir}, f, ensure_ascii=False, indent=2)
     return destino
 
 
@@ -223,7 +239,7 @@ def desinstalar_motor_py(user_dir):
     if os.path.exists(destino):
         os.remove(destino)
         quitado = True
-    for extra in _EXTRAS_PYTHON:
+    for extra in (*_EXTRAS_PYTHON, "aquarius_paths.json"):
         ruta_extra = os.path.join(os.path.dirname(destino), extra)
         if os.path.exists(ruta_extra):
             os.remove(ruta_extra)
@@ -489,6 +505,19 @@ def main():
             n_est = restaurar_estados_ventana(ctx, cfg)
             cfg.store()
             m_q = desinstalar_motor_py(user_dir)
+            try:
+                cfg_ev = lo.config(ctx, "/org.openoffice.Office.Events/ApplicationEvents/Bindings", escribir=True)
+                cambio_ev = False
+                for ev_nom, _ in EVENTOS_APLICACION:
+                    if cfg_ev.hasByName(ev_nom):
+                        cur_u = str(getattr(cfg_ev.getByName(ev_nom), "BindingURL", "") or "")
+                        if "motor_escritura.py$" in cur_u:
+                            cfg_ev.removeByName(ev_nom)
+                            cambio_ev = True
+                if cambio_ev:
+                    cfg_ev.commitChanges()
+            except Exception:
+                pass
             borrar_standardbar(user_dir)
             if libs.hasByName("Escritura"):
                 libs.removeLibrary("Escritura")
@@ -528,7 +557,25 @@ def main():
         if "{{" in fuente:
             raise SystemExit("Quedo un marcador {{...}} sin reemplazar en Escritura.bas")
         os.makedirs(a.datos, exist_ok=True)
-        ruta_m = instalar_motor_py(user_dir)
+        ruta_m = instalar_motor_py(user_dir, boveda_dir=a.boveda.rstrip("\\"), datos_dir=a.datos.rstrip("\\"))
+        try:
+            cfg_ev = lo.config(ctx, "/org.openoffice.Office.Events/ApplicationEvents/Bindings", escribir=True)
+            cambio_ev = False
+            for ev_nom, ev_uri in EVENTOS_APLICACION:
+                if cfg_ev.hasByName(ev_nom):
+                    nodo_ev = cfg_ev.getByName(ev_nom)
+                    if str(getattr(nodo_ev, "BindingURL", "") or "") != ev_uri:
+                        nodo_ev.BindingURL = ev_uri
+                        cambio_ev = True
+                else:
+                    nodo_ev = cfg_ev.createInstance()
+                    nodo_ev.BindingURL = ev_uri
+                    cfg_ev.insertByName(ev_nom, nodo_ev)
+                    cambio_ev = True
+            if cambio_ev:
+                cfg_ev.commitChanges()
+        except Exception as e_ev:
+            print("AVISO eventos de aplicacion: %s" % e_ev)
         if libs.hasByName("Escritura"):
             libs.removeLibrary("Escritura")
         lib = libs.createLibrary("Escritura")

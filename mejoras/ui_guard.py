@@ -427,6 +427,36 @@ def _valor_efectivo(root, man):
         prefijo = tok["prefijo_ok"]
         actual_tok = actual[:len(prefijo)] if actual else None
         filas.append(("Views swriter/10336 Data token (H=oculto)", actual_tok, prefijo))
+
+    ev_path = man.get("events_path") or ""
+    if ev_path and man.get("xcu_events"):
+        ev_items = por_path.get(ev_path, ())
+        ev_pref = ev_path + "/"
+        ev_leaf = [
+            (p, idx, it)
+            for p, lst in por_path.items()
+            if p and p.startswith(ev_pref)
+            for idx, it in lst
+        ]
+        for ev in man.get("xcu_events", []):
+            enom = ev["event"]
+            suf_ev = "BindingType['%s']" % enom
+            suf_ev2 = "['%s']" % enom
+            hallados_ev = []
+            for idx, it in ev_items:
+                for nodo in it:
+                    if _loc(nodo) == "node" and nodo.get(q(NS_OOR, "name")) == enom:
+                        hallados_ev.append((idx, nodo))
+            for p, idx, it in ev_leaf:
+                if p.endswith(suf_ev) or p.endswith(suf_ev2):
+                    hallados_ev.append((idx, it))
+            hallados_ev.sort(key=lambda par: par[0])
+            act_url = None
+            for _idx, el in hallados_ev:
+                for nm, val in _props_de(el):
+                    if nm == "BindingURL":
+                        act_url = val
+            filas.append(("ApplicationEvent %s" % enom, act_url, ev["url"]))
     return filas
 
 
@@ -560,6 +590,35 @@ def _aplicar_xcu(root, man):
                     continue
                 path = otra.get(q(NS_OOR, "path")) or ""
                 if path.startswith(states_path + "/") and path.endswith(sufijo) and any(nm in s["props"] for nm, _ in _props_de(otra)):
+                    root.remove(otra)
+    # 4) ApplicationEvents/Bindings: autolanzador de HUD y sincronizacion Google Docs al guardar.
+    ev_path = man.get("events_path")
+    if ev_path and man.get("xcu_events"):
+        for ev in man.get("xcu_events", []):
+            enom = ev["event"]
+            eurl = ev["url"]
+            ev_nodos = []
+            for it in _items(root):
+                if it.get(q(NS_OOR, "path")) == ev_path:
+                    if any(_loc(nodo) == "node" and nodo.get(q(NS_OOR, "name")) == enom for nodo in it):
+                        ev_nodos.append(it)
+            if ev_nodos:
+                it0 = ev_nodos[0]
+                nodo = [n for n in it0 if _loc(n) == "node" and n.get(q(NS_OOR, "name")) == enom][0]
+                _fijar_prop(nodo, "BindingURL", eurl)
+                for sobra in ev_nodos[1:]:
+                    root.remove(sobra)
+            else:
+                it = _nuevo_item(ev_path)
+                nodo = ET.SubElement(it, "node")
+                nodo.set(q(NS_OOR, "name"), enom)
+                nodo.set(q(NS_OOR, "op"), "replace")
+                _fijar_prop(nodo, "BindingURL", eurl)
+                root.append(it)
+            suf_ev = "['%s']" % enom
+            for otra in list(_items(root)):
+                p_o = otra.get(q(NS_OOR, "path")) or ""
+                if p_o.startswith(ev_path + "/") and p_o.endswith(suf_ev):
                     root.remove(otra)
     return root
 

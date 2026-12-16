@@ -811,7 +811,10 @@ class EstudioVisualApp:
                   command=self._aplicar_todo).pack(side="right", padx=(6, 0))
         tk.Button(pie, text="Guardar como preset…", bg="#262C36", fg=FG, relief="flat",
                   highlightbackground=BORDE, highlightthickness=1, padx=12, pady=5, cursor="hand2",
-                  font=("Segoe UI", 9), command=self._guardar_preset).pack(side="right")
+                  font=("Segoe UI", 9), command=self._guardar_preset).pack(side="right", padx=(6, 0))
+        tk.Button(pie, text="☁ Google Docs Sync…", bg="#262C36", fg=FG, relief="flat",
+                  highlightbackground=BORDE, highlightthickness=1, padx=12, pady=5, cursor="hand2",
+                  font=("Segoe UI", 9), command=self._abrir_gdocs_sync).pack(side="right")
 
     def _poblar_lista_paletas(self):
         tk = self.tk
@@ -935,6 +938,22 @@ class EstudioVisualApp:
             return True
         except Exception:
             return False
+
+    def _abrir_gdocs_sync(self):
+        en_uso, _ = self.ui_guard.soffice_usa_perfil(self.user_dir)
+        if en_uso and self._enviar_comando_vivo({"accion": "gdocs_abrir_gestor"}):
+            self.lbl_estado.configure(text="Abriendo gestor de Google Docs desde Writer…")
+            return
+        try:
+            import subprocess as _sp
+            ruta_gd = os.path.join(AQUI, "gdocs_sync.py")
+            if os.path.isfile(ruta_gd):
+                osc = "1" if bool(self.var_oscuro.get()) else "0"
+                _sp.Popen([sys.executable, ruta_gd, "--oscuro", osc],
+                          creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+                self.lbl_estado.configure(text="Gestor de Google Docs abierto.")
+        except Exception as exc:
+            self.lbl_estado.configure(text=f"No pude abrir Google Docs Sync: {exc}")
 
     def _aplicar_geometria_live(self):
         preset = self.var_page_preset.get()

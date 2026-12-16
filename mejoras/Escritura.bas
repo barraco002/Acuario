@@ -884,10 +884,29 @@ End Function
 
 Sub SprintDeEscritura
 	If Not EsWriter() Then Exit Sub
+	Dim vPyAct As Variant, bPyAct As Boolean
+	vPyAct = MotorPy("monitor_sprint_activo", Array())
+	bPyAct = False
+	If Not MotorFallido(vPyAct) Then
+		bPyAct = CBool(vPyAct)
+		If Not bPyAct And gSprintActivo Then
+			' El sprint termino automaticamente desde Python/HUD o se cancelo desde la pildora.
+			gSprintActivo = False
+			gSprintDocObj = Nothing
+		ElseIf bPyAct And Not gSprintActivo Then
+			Dim vFinHud As Variant, vEstHud As Variant, sMsgHud As String
+			vFinHud = MotorPy("finalizar_sprint_completo", Array(False, DATOS))
+			sMsgHud = CStr(vFinHud)
+			vEstHud = MotorPy("resumen_estadisticas_sprints", Array(DATOS))
+			If Not MotorFallido(vEstHud) Then sMsgHud = sMsgHud & Chr(10) & Chr(10) & CStr(vEstHud)
+			MsgBox sMsgHud, 64, "Sprint terminado"
+			Exit Sub
+		End If
+	End If
 	If Not gSprintActivo Then
 		Dim sMin As String
 		sMin = InputBox("¿Cuánto dura el sprint? Minutos (25) o palabras con w (1500w):" & Chr(10) & _
-			"Verás el avance en vivo abajo mientras escribes. Vuelve a pulsar Ctrl+Alt+Shift+S para cerrarlo.", _
+			"Verás la cuenta regresiva en vivo en la píldora inferior mientras escribes. Vuelve a pulsar Ctrl+Alt+Shift+S para cerrarlo.", _
 			"Sprint de escritura", "25")
 		If Trim(sMin) = "" Then Exit Sub
 		Dim sEntrada As String, bModoPal As Boolean
@@ -926,7 +945,7 @@ Sub SprintDeEscritura
 		gSprintDocObj = ThisComponent
 		gSprintActivo = True
 		Dim vMon As Variant
-		vMon = MotorPy("iniciar_monitor_sprint", Array(ThisComponent, gSprintPalabras, gSprintMeta, gSprintMetaPal))
+		vMon = MotorPy("iniciar_monitor_sprint", Array(ThisComponent, gSprintPalabras, gSprintMeta, gSprintMetaPal, True, DATOS))
 		If MotorFallido(vMon) Then
 			vMon = "sin respuesta del motor"
 		End If
@@ -935,6 +954,14 @@ Sub SprintDeEscritura
 			' automatico por meta: se avisa en vez de dejar al usuario esperando un progreso que no llega.
 			MsgBox "El sprint empezó, pero no pude activar el avance en vivo (" & CStr(vMon) & ")." & Chr(10) & _
 				"Pulsa Ctrl+Alt+Shift+S al terminar para anotarlo igual.", 48, "Sprint de escritura"
+		ElseIf Not gContadorOculto Then
+			Dim vCnt As Variant
+			vCnt = MotorPy("contador_activo", Array())
+			If Not MotorFallido(vCnt) Then
+				If Not CBool(vCnt) Then
+					MotorPy("iniciar_contador", Array(ThisComponent, DATOS & "\contador-metricas.json", DATOS & "\contador-metrica.txt", True, DATOS & "\contador-overlay.log"))
+				End If
+			End If
 		End If
 	Else
 		Dim oFuente As Object, nResp As Integer
@@ -965,8 +992,24 @@ Sub SprintDeEscritura
 			Exit Sub
 		End If
 
+		Dim bUsarMotorFin As Boolean, vEst As Variant, sMsg As String
+		bUsarMotorFin = False
+		vPyAct = MotorPy("monitor_sprint_activo", Array())
+		If Not MotorFallido(vPyAct) Then bUsarMotorFin = CBool(vPyAct)
+		If bUsarMotorFin Then
+			Dim vFin As Variant
+			vFin = MotorPy("finalizar_sprint_completo", Array(False, DATOS))
+			sMsg = CStr(vFin)
+			vEst = MotorPy("resumen_estadisticas_sprints", Array(DATOS))
+			If Not MotorFallido(vEst) Then sMsg = sMsg & Chr(10) & Chr(10) & CStr(vEst)
+			gSprintActivo = False
+			gSprintDocObj = Nothing
+			MsgBox sMsg, 64, "Sprint terminado"
+			Exit Sub
+		End If
+
 		MotorPy("detener_monitor_sprint", Array())
-		Dim nMin As Double, nPal As Long, sMsg As String, nRitmo As Long, sError As String, vEst As Variant
+		Dim nMin As Double, nPal As Long, nRitmo As Long, sError As String
 		nMin = (Now() - gSprintInicio) * 24 * 60
 		nPal = PalabrasDe(oFuente) - gSprintPalabras
 		If nMin > 0.05 Then nRitmo = CLng(nPal / nMin) Else nRitmo = 0
@@ -1322,7 +1365,7 @@ Sub AlternarContador
 	bActivo = False
 	If Not MotorFallido(v) Then bActivo = CBool(v)
 	If bActivo Then
-		MotorPy("detener_contador", Array())
+		MotorPy("detener_contador", Array(True))
 		gContadorOculto = True
 	Else
 		r = MotorPy("iniciar_contador", Array(ThisComponent, DATOS & "\contador-metricas.json", DATOS & "\contador-metrica.txt", True, DATOS & "\contador-overlay.log"))
@@ -1331,6 +1374,29 @@ Sub AlternarContador
 		Else
 			gContadorOculto = False
 		End If
+	End If
+End Sub
+
+Sub SincronizarGoogleDocs
+	' Ctrl+Alt+Shift+G y menu Escritura > Exportar: sincroniza el documento con Google Docs.
+	If Not EsWriter() Then Exit Sub
+	Dim v As Variant
+	v = MotorPy("gdocs_sincronizar_doc", Array(ThisComponent, "", "manual"))
+	If MotorFallido(v) Or Left(CStr(v), 5) = "Error" Then
+		MsgBox "No pude sincronizar con Google Docs: " & CStr(v), 48, "Google Docs Sync"
+	End If
+End Sub
+
+Sub AbrirGoogleDocsGestor
+	' Menu Escritura > Exportar: abre el gestor / selector de cuenta y documentos Google Docs.
+	Dim v As Variant
+	If EsWriter() Then
+		v = MotorPy("gdocs_abrir_gestor", Array(ThisComponent, "gestor"))
+	Else
+		v = MotorPy("gdocs_abrir_gestor", Array())
+	End If
+	If MotorFallido(v) Or Left(CStr(v), 5) = "Error" Then
+		MsgBox "No pude abrir el gestor de Google Docs: " & CStr(v), 48, "Google Docs Sync"
 	End If
 End Sub
 
@@ -1724,6 +1790,7 @@ Function TextoAyudaEscritura() As String
 		"Ctrl+Alt+Shift+E  —  Insertar separador de escena (* * *)" & n & _
 		"Ctrl+Alt+Shift+M  —  Exportar a Obsidian (fidelidad completa)" & n & _
 		"Ctrl+Alt+Shift+O  —  Abrir nota de Obsidian (fidelidad completa)" & n & _
+		"Ctrl+Alt+Shift+G  —  Sincronizar documento con Google Docs" & n & _
 		"Ctrl+Alt+Shift+P  —  PDF limpio para imprimir (negro sobre blanco)" & n & _
 		"Ctrl+Alt+Shift+T  —  Tema claro u oscuro (adapta colores)" & n & _
 		"Ctrl+Alt+Shift+H  —  Esta ayuda" & n & _

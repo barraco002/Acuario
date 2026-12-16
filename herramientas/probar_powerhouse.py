@@ -24,6 +24,7 @@ sys.path.insert(0, MEJORAS)
 
 import contador_overlay as ov  # noqa: E402
 import estudio_temas as et  # noqa: E402
+import gdocs_sync as gd  # noqa: E402
 import herramientas_prosa as hp  # noqa: E402
 import motor_escritura as motor  # noqa: E402
 import ui_guard  # noqa: E402
@@ -344,6 +345,173 @@ def main():
     res(ok_ph13, "PH13",
         "Motor editorial incremental (42.000+ pal.): caché por hash, debounce y edición O(1) < 25 ms",
         "pal=%d ms1=%.2f ms2=%.2f hits=%d cats=%s" % (total_pal_ms, ms_1, ms_2, inc.cache_hits, sorted(cats2)))
+
+    # ---------------- PH14: Google Docs OAuth2 PKCE + Drive v3 sync state machine (mock HTTP) ----------------
+    with tempfile.TemporaryDirectory() as tmp14:
+        cfg_json14 = json.dumps({
+            "installed": {
+                "client_id": "123-abc.apps.googleusercontent.com",
+                "client_secret": "sec_123",
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token",
+            }
+        })
+        parsed14 = gd.parsear_credenciales_google(cfg_json14)
+        gd.guardar_client_config(cfg_json14, base_dir=tmp14)
+        ver14, chal14 = gd.generar_pkce()
+        url_auth14 = gd.construir_url_autorizacion(parsed14["client_id"], "http://127.0.0.1:9999/callback", "st1", chal14)
+
+        estado_remoto14 = {"mtime": "2026-12-16T10:00:00Z", "docx": b"DOCX_REMOTE_V1"}
+
+        def _mock_http14(method, url, headers=None, body=None, timeout=25):
+            if "oauth2.googleapis.com/token" in url:
+                bstr = (body or b"").decode("utf-8", "replace")
+                if "grant_type=authorization_code" in bstr:
+                    return (200, {}, json.dumps({
+                        "access_token": "tok_a1", "refresh_token": "ref_1", "expires_in": 3600
+                    }).encode("utf-8"))
+                return (200, {}, json.dumps({
+                    "access_token": "tok_a2", "expires_in": 3600
+                }).encode("utf-8"))
+            if "googleapis.com/upload/drive/v3/files" in url and method == "POST":
+                return (200, {}, json.dumps({
+                    "id": "gdoc_1", "name": "Capitulo 1",
+                    "modifiedTime": estado_remoto14["mtime"],
+                    "webViewLink": "https://docs.google.com/document/d/gdoc_1/edit",
+                }).encode("utf-8"))
+            if "googleapis.com/upload/drive/v3/files/gdoc_1" in url and method == "PATCH":
+                estado_remoto14["mtime"] = "2026-12-16T10:05:00Z"
+                return (200, {}, json.dumps({
+                    "id": "gdoc_1", "name": "Capitulo 1",
+                    "modifiedTime": estado_remoto14["mtime"],
+                    "webViewLink": "https://docs.google.com/document/d/gdoc_1/edit",
+                }).encode("utf-8"))
+            if "/files/gdoc_1/export" in url:
+                return (200, {}, estado_remoto14["docx"])
+            if "/files/gdoc_1" in url and method == "GET":
+                return (200, {}, json.dumps({
+                    "id": "gdoc_1", "name": "Capitulo 1",
+                    "modifiedTime": estado_remoto14["mtime"],
+                    "webViewLink": "https://docs.google.com/document/d/gdoc_1/edit",
+                    "trashed": False,
+                }).encode("utf-8"))
+            return (404, {}, b'{"error":{"message":"not found"}}')
+
+        tok14 = gd.intercambiar_codigo_oauth("code1", ver14, "http://127.0.0.1:9999/callback", parsed14, _http_fn=_mock_http14)
+        tok14["expires_at"] = 0  # forzar refresh
+        tok14["email"] = "joseph@example.com"
+        gd.guardar_token(tok14, base_dir=tmp14)
+        tok_ref14 = gd.asegurar_token_valido(base_dir=tmp14, _http_fn=_mock_http14)
+
+        doc_local14 = os.path.join(tmp14, "Capitulo 1.odt")
+        with open(doc_local14, "wb") as fl14:
+            fl14.write(b"ODT_V1")
+        cre14 = gd.crear_google_doc_desde_docx("Capitulo 1", b"DOCX_V1", base_dir=tmp14, _http_fn=_mock_http14)
+        gd.guardar_vinculo(doc_local14, {
+            "local_path": doc_local14,
+            "doc_id": cre14["id"],
+            "doc_title": cre14["name"],
+            "doc_url": cre14["webViewLink"],
+            "auto_sync": True,
+            "last_remote_mtime": cre14["modifiedTime"],
+            "last_local_sha256": "sha_v1",
+            "last_status": "sincronizado",
+        }, base_dir=tmp14)
+
+        r_eq14 = gd.sincronizar_documento_datos(doc_local14, "Capitulo 1", b"DOCX_V1", local_content_sha256="sha_v1", base_dir=tmp14, _http_fn=_mock_http14)
+        r_push14 = gd.sincronizar_documento_datos(doc_local14, "Capitulo 1", b"DOCX_V2", local_content_sha256="sha_v2", base_dir=tmp14, _http_fn=_mock_http14)
+        estado_remoto14["mtime"] = "2026-12-16T10:10:00Z"
+        r_pull14 = gd.sincronizar_documento_datos(doc_local14, "Capitulo 1", b"DOCX_V2", local_content_sha256="sha_v2", base_dir=tmp14, _http_fn=_mock_http14)
+        r_conf14 = gd.sincronizar_documento_datos(doc_local14, "Capitulo 1", b"DOCX_V3", local_content_sha256="sha_v3", base_dir=tmp14, _http_fn=_mock_http14)
+        bk14 = gd.respaldar_archivo_local(doc_local14, base_dir=tmp14)
+        hud14 = gd.resumen_estado_para_hud(doc_local14, base_dir=tmp14)
+
+        ok_ph14 = (
+            "code_challenge_method=S256" in url_auth14
+            and ver14 and chal14 and ver14 != chal14
+            and tok_ref14["access_token"] == "tok_a2"
+            and r_eq14["estado"] == "sin_cambios"
+            and r_push14["estado"] == "sincronizado"
+            and r_pull14["estado"] == "pull" and r_pull14["remote_bytes"] == b"DOCX_REMOTE_V1"
+            and r_conf14["estado"] == "conflicto"
+            and os.path.isfile(bk14)
+            and hud14["conectado"] and hud14["vinculado"] and hud14["estado"] == "conflicto"
+        )
+        res(ok_ph14, "PH14",
+            "Google Docs Sync: PKCE OAuth2 + refresh + crear + in_sync/push/pull/conflicto + respaldo",
+            "eq=%s push=%s pull=%s conf=%s hud=%s" % (
+                r_eq14.get("estado"), r_push14.get("estado"), r_pull14.get("estado"),
+                r_conf14.get("estado"), hud14.get("estado")))
+
+    # ---------------- PH15: Chips visuales del HUD (Sprint por tiempo/palabras + pausa + Google Docs) ----------------
+    sp_t, rat_t, pau_t = ov.formatear_chip_sprint({
+        "inicio_ts": 1000.0, "ganadas": 120, "meta_min": 25, "meta_palabras": 0,
+        "pausado": False, "pausado_acum": 0.0,
+    }, ahora=1300.0)
+    sp_p, rat_p, pau_p = ov.formatear_chip_sprint({
+        "inicio_ts": 1000.0, "ganadas": 400, "meta_min": 0, "meta_palabras": 1000,
+        "pausado": True, "pausado_acum": 0.0, "pausa_desde_ts": 1240.0,
+    }, ahora=1500.0)
+    gd_ok = ov.formatear_chip_gdocs({"conectado": True, "vinculado": True, "estado": "sincronizado"})
+    gd_cf = ov.formatear_chip_gdocs({"conectado": True, "vinculado": True, "estado": "conflicto"})
+    gd_sy = ov.formatear_chip_gdocs({"conectado": True, "vinculado": True, "estado": "sincronizando"})
+    ok_ph15 = (
+        ov.formatear_tiempo_sprint(125) == "02:05"
+        and "20:00" in sp_t and "+120 pal." in sp_t and "24 ppm" in sp_t
+        and abs(rat_t - 0.2) < 1e-6 and not pau_t
+        and sp_p.startswith("⏸") and "+400/1000 pal." in sp_p and "100 ppm" in sp_p
+        and abs(rat_p - 0.4) < 1e-6 and pau_p
+        and gd_ok == ("☁ ✓", "ok") and gd_cf == ("☁ !", "warn") and gd_sy == ("☁ ↻", "ok")
+    )
+    res(ok_ph15, "PH15",
+        "HUD Sprint (cuenta regresiva, meta palabras, pausa, ppm) + chips estado Google Docs",
+        "t=%r p=%r gd=%r/%r/%r" % (sp_t, sp_p, gd_ok, gd_cf, gd_sy))
+
+    # ---------------- PH16: Migracion untitled->disco, autodeteccion OAuth, tiempo lectura, sprint custom y ui_guard events ----------------
+    with tempfile.TemporaryDirectory() as tmp16:
+        dl16 = os.path.join(tmp16, "Downloads")
+        os.makedirs(dl16, exist_ok=True)
+        cred_dl16 = os.path.join(dl16, "client_secret_999.apps.googleusercontent.com.json")
+        with open(cred_dl16, "w", encoding="utf-8") as fc16:
+            json.dump({"installed": {"client_id": "999.apps.googleusercontent.com"}}, fc16)
+        hallado16 = gd.buscar_credenciales_en_descargas([dl16])
+
+        gd.guardar_vinculo("untitled:Sin título 1", {
+            "local_path": "", "doc_id": "doc_mig_1", "doc_title": "Borrador", "auto_sync": True,
+        }, base_dir=tmp16)
+        ruta_fin16 = os.path.join(tmp16, "Capitulo Final.odt")
+        mig16 = gd.migrar_vinculo("untitled:Sin título 1", ruta_fin16, base_dir=tmp16)
+        v_old16 = gd.obtener_vinculo("untitled:Sin título 1", base_dir=tmp16)
+        v_new16 = gd.obtener_vinculo(ruta_fin16, base_dir=tmp16)
+
+        p_min16 = ov.parsear_entrada_sprint("30")
+        p_pal16 = ov.parsear_entrada_sprint("1200w")
+        p_err16 = ov.parsear_entrada_sprint("abc")
+        tl_0 = ov.formatear_tiempo_lectura(0)
+        tl_c = ov.formatear_tiempo_lectura(80)
+        tl_m = ov.formatear_tiempo_lectura(620)
+
+        man16 = ui_guard.construir_manifiesto_efectivo(ui_guard.cargar_manifest(), ui_guard.estado_workspace_defecto())
+        root16 = ET.fromstring(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<oor:items xmlns:oor="http://openoffice.org/2001/registry"/>'
+        )
+        drifts_pre16 = [k for (k, a, e) in ui_guard._valor_efectivo(root16, man16) if k.startswith("ApplicationEvent") and a != e]
+        ui_guard._aplicar_xcu(root16, man16)
+        drifts_post16 = [k for (k, a, e) in ui_guard._valor_efectivo(root16, man16) if k.startswith("ApplicationEvent") and a != e]
+
+        ok_ph16 = (
+            hallado16 == cred_dl16
+            and mig16 is not None and v_old16 is None
+            and v_new16 is not None and v_new16["doc_id"] == "doc_mig_1" and v_new16["local_path"] == ruta_fin16
+            and p_min16 == (30, 0, None) and p_pal16 == (0, 1200, None) and p_err16[2] is not None
+            and tl_0 == "0 min" and tl_c == "< 1 min" and tl_m == "~3 min"
+            and len(drifts_pre16) == 4 and len(drifts_post16) == 0
+        )
+        res(ok_ph16, "PH16",
+            "Migracion vinculo Sin titulo->ODT, auto-deteccion OAuth en Descargas, parser Sprint/lectura y ui_guard ApplicationEvents",
+            "dl=%s mig=%s sp=%s/%s tl=%s ev=%d->%d" % (
+                bool(hallado16), bool(v_new16), p_min16[:2], p_pal16[:2], tl_m, len(drifts_pre16), len(drifts_post16)))
 
     print("Resumen powerhouse: %d FAIL" % fallos)
     return fallos

@@ -38,6 +38,7 @@ RUTAS_CRITICAS_AQUARIUS = (
     "/org.openoffice.Office.Writer/Layout/Window",
     "/org.openoffice.Office.UI.WriterWindowState/UIElements/States",
     "/org.openoffice.Office.Accelerators",
+    "/org.openoffice.Office.Events/ApplicationEvents",
 )
 
 

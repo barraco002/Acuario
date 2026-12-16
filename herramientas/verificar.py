@@ -52,6 +52,7 @@ ATAJOS = [  # tabla de T4.8 + atajos literarios v3 (D, A, E) + contador (C, F2.2
     ("V48", "E", S | C | A, "InsertarSeparadorEscena"),
     ("V49", "C", S | C | A, "AlternarContador"),
     ("V54", "A", C | A, "AbrirPaletaComandos"),
+    ("V55", "G", S | C | A, "SincronizarGoogleDocs"),
 ]
 # F3.3: el menu Escritura es un ARBOL (ui_manifest.json: menubar_arbol). V45 aplana ese arbol
 # (sin el duplicado historico de AlternarContador: viene una sola vez, en Document~o) y exige
@@ -604,7 +605,7 @@ def verificar(ctx, a, gate, user, xcu):
         _huella90 = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
         _ok90 = True
         _det90 = []
-        for _f90 in ("ui_guard.py", "ui_manifest.json", "aquarius_theme.json",
+        for _f90 in ("gdocs_sync.py", "ui_guard.py", "ui_manifest.json", "aquarius_theme.json",
                      "herramientas_prosa.py", "estudio_temas.py", "auditor_prosa_ui.py"):
             _r90 = os.path.join(user, "Scripts", "python", _f90)
             _s90 = os.path.join(PROYECTO, "mejoras", _f90)
@@ -615,6 +616,27 @@ def verificar(ctx, a, gate, user, xcu):
            "; ".join(_det90))
     except Exception as e:
         res("FAIL", "V90", "Modulos Powerhouse y manifiestos instalados coinciden con el fuente", e)
+
+    # V94 ganchos de ciclo de vida y autolanzador HUD/Google Docs Sync en ApplicationEvents
+    try:
+        _cfg_ev94 = lo.config(ctx, "/org.openoffice.Office.Events/ApplicationEvents/Bindings")
+        _esperados94 = {
+            "OnViewCreated": "evento_vista_creada",
+            "OnFocus": "evento_foco_vista",
+            "OnSaveDone": "evento_documento_guardado",
+            "OnSaveAsDone": "evento_documento_guardado",
+        }
+        _mal94 = []
+        for _ev94, _fn94 in _esperados94.items():
+            if not _cfg_ev94.hasByName(_ev94):
+                _mal94.append("%s falta" % _ev94)
+            else:
+                _u94 = str(getattr(_cfg_ev94.getByName(_ev94), "BindingURL", "") or "")
+                if ("motor_escritura.py$" + _fn94) not in _u94:
+                    _mal94.append("%s=%s" % (_ev94, _u94))
+        ok(not _mal94, "V94", "ApplicationEvents/Bindings conectados a HUD y Google Docs Sync", "; ".join(_mal94))
+    except Exception as e:
+        res("FAIL", "V94", "ApplicationEvents/Bindings conectados a HUD y Google Docs Sync", e)
 
     # V91 (F3.1 + Powerhouse): esquema activo + esquemas rescatados AQUARIUS/Dark Castle preservados en XCU
     try:

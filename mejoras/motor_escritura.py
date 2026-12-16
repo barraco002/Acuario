@@ -36,6 +36,17 @@ import tempfile
 import threading
 import time
 
+
+def _singleton_proceso(clave, fabrica):
+    """Comparte estado mutable entre múltiples instancias de PythonScriptProvider en el mismo proceso."""
+    almacen = getattr(sys, "_aquarius_motor_singleton", None)
+    if almacen is None:
+        almacen = {}
+        setattr(sys, "_aquarius_motor_singleton", almacen)
+    if clave not in almacen:
+        almacen[clave] = fabrica()
+    return almacen[clave]
+
 try:
     import uno
     import unohelper
@@ -603,10 +614,10 @@ def _aplicar_separadores_en_doc(doc):
 # documento: borra el temporal al cerrar (con reintentos, porque el archivo puede seguir bloqueado unos
 # instantes), se desengancha solo y tolera que el archivo ya no exista. El janitor explícito
 # (limpiar_temporales_obsidian) solo borra restos que no están entre los componentes UNO abiertos.
-_TEMP_REGISTRO = {}  # ruta normalizada -> _EscuchaCierreTemporal pendiente de cierre
-_REINTENTOS_EN_CURSO = set()
-_REINTENTOS_LOCK = threading.Lock()
-_FALLOS_REGISTRO_TEMPORAL = []
+_TEMP_REGISTRO = _singleton_proceso("temp_registro", dict)  # ruta normalizada -> _EscuchaCierreTemporal pendiente de cierre
+_REINTENTOS_EN_CURSO = _singleton_proceso("reintentos_en_curso", set)
+_REINTENTOS_LOCK = _singleton_proceso("reintentos_lock", threading.Lock)
+_FALLOS_REGISTRO_TEMPORAL = _singleton_proceso("fallos_registro_temporal", list)
 _LOG_REGISTRO_TEMPORAL = None  # destino del log de fallos de registro (las pruebas lo apuntan a un temporal)
 
 try:
@@ -901,26 +912,24 @@ def limpiar_temporales_obsidian(carpeta_temp=None, _proveedor_rutas=None):
     return borrados
 
 
-_JANITOR_LOCK = threading.Lock()
-_JANITOR_CORRIDAS = 0
-_JANITOR_YA = False
+_JANITOR_LOCK = _singleton_proceso("janitor_lock", threading.Lock)
+_JANITOR_ESTADO = _singleton_proceso("janitor_estado", lambda: {"corridas": 0, "ya": False})
 
 
 def janitor_obsidian_corridas():
     """Veces que el janitor automático corrió en este proceso (throttled a 1). Para pruebas/diagnóstico."""
-    return _JANITOR_CORRIDAS
+    return int(_JANITOR_ESTADO["corridas"])
 
 
 def _janitor_al_abrir(carpeta_temp=None):
     """Punto de entrada real del janitor: una vez por proceso, al abrir la primera nota. Con carpeta
     explícita barre esa carpeta; sin ella solo recoge el registro (la limpieza total de %TEMP% sigue
     siendo el paso explícito de salud_perfil --limpiar). Nunca rompe la apertura."""
-    global _JANITOR_CORRIDAS, _JANITOR_YA
     with _JANITOR_LOCK:
-        if _JANITOR_YA:
+        if _JANITOR_ESTADO["ya"]:
             return False
-        _JANITOR_YA = True
-        _JANITOR_CORRIDAS += 1
+        _JANITOR_ESTADO["ya"] = True
+        _JANITOR_ESTADO["corridas"] += 1
     try:
         if carpeta_temp:
             limpiar_temporales_obsidian(carpeta_temp)
@@ -2081,21 +2090,61 @@ def insertar_separador_escena(doc):
 # ==============================================================================
 # 5. Progreso del sprint en vivo (S2) + meta diaria y estadísticas (FocusWriter / S3)
 # ==============================================================================
-_SPRINT_ESTADO = {"listener": None, "doc": None, "ind": None}
+_SPRINT_ESTADO = _singleton_proceso("sprint_estado", lambda: {"listener": None, "doc": None, "ind": None})
 
 # Sin LibreOffice (pruebas puras con el Python del sistema) no hay bases UNO: una sola base object.
 _SPRINT_BASES = (unohelper.Base, XModifyListener) if uno is not None else (object,)
 
 
+def _sprint_hilo_principal(fn):
+    try:
+        ac = _servicio("com.sun.star.awt.AsyncCallback")
+        ac.addCallback(_CallbackUNO(fn), None)
+    except Exception:
+        pass
+
+
+def _registrar_sprint_csv(carpeta_datos, dt_inicio, minutos, palabras_netas, doc_titulo):
+    if not carpeta_datos:
+        return
+    os.makedirs(carpeta_datos, exist_ok=True)
+    ruta_csv = os.path.join(carpeta_datos, "registro-sprints.csv")
+    nuevo = not os.path.exists(ruta_csv)
+    ritmo = int(round(palabras_netas / minutos)) if minutos > 0.05 else 0
+    fila = "%s;%s;%.1f;%d;%d;%s\r\n" % (
+        dt_inicio.strftime("%Y-%m-%d"),
+        dt_inicio.strftime("%H:%M"),
+        max(0.0, float(minutos)),
+        int(palabras_netas),
+        ritmo,
+        str(doc_titulo or "Sin título").replace(";", ","),
+    )
+    with open(ruta_csv, "a", encoding="utf-8", newline="") as f:
+        if nuevo:
+            f.write("fecha;hora_inicio;minutos;palabras;palabras_por_minuto;documento\r\n")
+        f.write(fila)
+
+
 class _EscuchaSprint(*_SPRINT_BASES):
-    def __init__(self, doc, pal_inicio, t_inicio, meta_min, meta_palabras=0):
+    def __init__(self, doc, pal_inicio, t_inicio, meta_min, meta_palabras=0,
+                 auto_registrar=False, carpeta_datos=""):
         self.doc = doc
-        self.pal_inicio = pal_inicio
-        self.t_inicio = t_inicio
-        self.meta_min = max(1, int(meta_min))
+        self.pal_inicio = int(pal_inicio)
+        self.t_inicio = float(t_inicio)
+        self.dt_inicio = datetime.datetime.now()
+        self.meta_min = max(0, int(meta_min))
         self.meta_palabras = max(0, int(meta_palabras))
+        if self.meta_palabras == 0 and self.meta_min == 0:
+            self.meta_min = 25
+        self.auto_registrar = bool(auto_registrar)
+        self.carpeta_datos = carpeta_datos or ""
+        self.pausado = False
+        self.pausado_acum = 0.0
+        self.pausa_desde = 0.0
         self.ultimo_refresco = 0.0
         self._cerrado = False
+        self._stop_ev = threading.Event()
+        self._ticker = None
         self.ind = None
         try:
             self.ind = doc.getCurrentController().getFrame().createStatusIndicator()
@@ -2106,47 +2155,95 @@ class _EscuchaSprint(*_SPRINT_BASES):
             self.ind.setValue(0)
         except Exception:
             self.ind = None
+        if uno is not None and (self.meta_min > 0 or self.auto_registrar):
+            self._ticker = threading.Thread(target=self._bucle_tick, daemon=True)
+            self._ticker.start()
+
+    def tiempo_efectivo_seg(self, ahora=None):
+        ts = time.time() if ahora is None else float(ahora)
+        if self.pausado and self.pausa_desde:
+            return max(0.0, self.pausa_desde - self.t_inicio - self.pausado_acum)
+        return max(0.0, ts - self.t_inicio - self.pausado_acum)
+
+    def _bucle_tick(self):
+        while not self._stop_ev.wait(1.0):
+            if self._cerrado:
+                break
+            if not self.pausado:
+                _sprint_hilo_principal(self._tick_principal)
+
+    def _tick_principal(self):
+        if self._cerrado or self.pausado or _SPRINT_ESTADO.get("listener") is not self:
+            return
+        self._evaluar(desde_tick=True)
 
     def modified(self, ev):
         # DEUDA C-sprint: tras cerrar/disposing, un modified tardio no debe tocar UNO.
-        if self._cerrado:
+        if self._cerrado or self.pausado:
             return
         ahora = time.time()
-        if ahora - self.ultimo_refresco < 1.2:
+        if ahora - self.ultimo_refresco < 0.8:
             return
+        self._evaluar(desde_tick=False)
+
+    def _evaluar(self, desde_tick=False):
+        if self._cerrado or self.pausado or self.doc is None:
+            return
+        ahora = time.time()
         self.ultimo_refresco = ahora
         try:
-            trans_min = max(0.01, (ahora - self.t_inicio) / 60.0)
-            ganadas = self.doc.WordCount - self.pal_inicio
+            eff_seg = max(0.6, self.tiempo_efectivo_seg(ahora))
+            trans_min = eff_seg / 60.0
+            ganadas = int(self.doc.WordCount) - self.pal_inicio
             if self.meta_palabras > 0:
-                pct_w = min(100, int(round(ganadas * 100.0 / self.meta_palabras)))
+                pct_w = min(100, max(0, int(round(ganadas * 100.0 / self.meta_palabras))))
                 if self.ind is not None:
                     self.ind.setText("Sprint: %+d/%d pal." % (ganadas, self.meta_palabras))
                     self.ind.setValue(pct_w)
                 if ganadas >= self.meta_palabras:
-                    detener_monitor_sprint()
-                    try:
-                        import winsound
-                        winsound.Beep(880, 120)
-                    except Exception:
-                        pass
+                    self._completar_auto()
                 return
             ritmo = int(round(ganadas / trans_min)) if trans_min >= 0.05 else 0
-            pct = min(100, int(round(trans_min * 100.0 / self.meta_min)))
+            pct = min(100, max(0, int(round(trans_min * 100.0 / max(1, self.meta_min)))))
             rest = max(0.0, self.meta_min - trans_min)
             msg = "Sprint: %+d pal. · %.1f min rest. · %d pal/min" % (ganadas, rest, ritmo)
             if self.ind is not None:
                 self.ind.setText(msg)
                 self.ind.setValue(pct)
-            if trans_min >= self.meta_min:
-                detener_monitor_sprint()
-                try:
-                    import winsound
-                    winsound.Beep(880, 120)
-                except Exception:
-                    pass
+            if self.meta_min > 0 and trans_min >= self.meta_min:
+                self._completar_auto()
+            elif desde_tick:
+                esc_c = _CONTADOR_ESTADO.get("listener")
+                if esc_c is not None and (ahora - getattr(esc_c, "ultimo", 0.0)) >= 4.0:
+                    esc_c._emitir_seguro()
         except Exception:
             pass
+
+    def _completar_auto(self):
+        vis = _es_vista_writer_visible(self.doc)
+        if self.auto_registrar:
+            res = finalizar_sprint_completo(auto=True)
+            _emitir_resp_hud({"ok": True, "mensaje": res})
+        else:
+            detener_monitor_sprint()
+        if vis:
+            try:
+                import winsound
+                winsound.Beep(880, 120)
+            except Exception:
+                pass
+
+    def pausar_alternar(self):
+        ahora = time.time()
+        if not self.pausado:
+            self.pausado = True
+            self.pausa_desde = ahora
+        else:
+            if self.pausa_desde:
+                self.pausado_acum += max(0.0, ahora - self.pausa_desde)
+            self.pausa_desde = 0.0
+            self.pausado = False
+        return self.pausado
 
     def disposing(self, ev):
         # El documento se esta disponiendo: NO llamar de vuelta a su UNO
@@ -2154,6 +2251,7 @@ class _EscuchaSprint(*_SPRINT_BASES):
         # competir con el siguiente dispatch Basic->Python: cuelgue verificado en la suite).
         # Solo marcar cerrado y soltar el estado global; LO descarta el listener solo.
         self._cerrado = True
+        self._stop_ev.set()
         self.ind = None
         self.doc = None  # DEUDA C-sprint: soltar el documento dispuesto (sin retener zombis)
         if _SPRINT_ESTADO.get("listener") is self:
@@ -2166,6 +2264,7 @@ class _EscuchaSprint(*_SPRINT_BASES):
         if self._cerrado:
             return
         self._cerrado = True
+        self._stop_ev.set()
         # Desengancharse del documento y limpiar el estado global: si no, el listener queda
         # reteniendo doc+listener en _SPRINT_ESTADO tras cerrar la ventana (documento zombi).
         try:
@@ -2184,14 +2283,21 @@ class _EscuchaSprint(*_SPRINT_BASES):
             _SPRINT_ESTADO["doc"] = None
 
 
-def iniciar_monitor_sprint(doc, pal_inicio, meta_min, meta_palabras=0):
+def iniciar_monitor_sprint(doc, pal_inicio, meta_min, meta_palabras=0,
+                           auto_registrar=False, carpeta_datos=""):
     detener_monitor_sprint()
     esc = None
     try:
-        esc = _EscuchaSprint(doc, int(pal_inicio), time.time(), int(meta_min), int(meta_palabras))
+        esc = _EscuchaSprint(
+            doc, int(pal_inicio), time.time(), int(meta_min), int(meta_palabras),
+            auto_registrar=auto_registrar, carpeta_datos=carpeta_datos,
+        )
         doc.addModifyListener(esc)
         _SPRINT_ESTADO["listener"] = esc
         _SPRINT_ESTADO["doc"] = doc
+        esc_c = _CONTADOR_ESTADO.get("listener")
+        if esc_c is not None:
+            esc_c._emitir_seguro()
         return "OK"
     except Exception as e:
         if esc is not None:
@@ -2201,20 +2307,127 @@ def iniciar_monitor_sprint(doc, pal_inicio, meta_min, meta_palabras=0):
 
 def detener_monitor_sprint():
     # DEUDA C-sprint: delegar SOLO en cerrar() (desenganche idempotente con la marca
-    # _cerrado puesta antes de tocar UNO + limpieza del estado global). Antes este
-    # metodo hacia su PROPIO removeModifyListener eludiendo _cerrado y duplicaba trabajo.
+    # _cerrado puesta antes de tocar UNO + limpieza del estado global).
     esc = _SPRINT_ESTADO.get("listener")
     if esc is not None:
         esc.cerrar()
     else:
         _SPRINT_ESTADO["listener"] = None
         _SPRINT_ESTADO["doc"] = None
+    esc_c = _CONTADOR_ESTADO.get("listener")
+    if esc_c is not None:
+        try:
+            esc_c._emitir_seguro()
+        except Exception:
+            pass
     return "OK"
 
 
 def monitor_sprint_activo():
     """True si hay un monitor de sprint escuchando ahora mismo (tras auto-stop devuelve False)."""
     return _SPRINT_ESTADO.get("listener") is not None
+
+
+def sprint_estado_dict():
+    esc = _SPRINT_ESTADO.get("listener")
+    if esc is None or esc._cerrado:
+        return {"activo": False}
+    try:
+        pal_act = int(esc.doc.WordCount) if esc.doc is not None else esc.pal_inicio
+    except Exception:
+        pal_act = esc.pal_inicio
+    ganadas = pal_act - esc.pal_inicio
+    return {
+        "activo": True,
+        "inicio_ts": esc.t_inicio,
+        "pal_inicio": esc.pal_inicio,
+        "ganadas": ganadas,
+        "meta_min": esc.meta_min,
+        "meta_palabras": esc.meta_palabras,
+        "pausado": esc.pausado,
+        "pausado_acum": esc.pausado_acum,
+        "pausa_desde_ts": esc.pausa_desde,
+        "transcurrido_seg": esc.tiempo_efectivo_seg(),
+        "titulo": str(getattr(esc.doc, "Title", "") or "Sin título") if esc.doc is not None else "",
+    }
+
+
+def sprint_estado_json():
+    return json.dumps(sprint_estado_dict())
+
+
+def iniciar_sprint_completo(doc=None, meta_min=25, meta_palabras=0, carpeta_datos=""):
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: sin documento Writer activo."
+    ddir = _datos_dir_actual(carpeta_datos)
+    pal0 = int(d.WordCount)
+    r = iniciar_monitor_sprint(
+        d, pal0, int(meta_min or 0), int(meta_palabras or 0),
+        auto_registrar=True, carpeta_datos=ddir,
+    )
+    if r == "OK":
+        if int(meta_palabras or 0) > 0:
+            return "Sprint iniciado (%d pal.)" % int(meta_palabras)
+        return "Sprint iniciado (%d min)" % max(1, int(meta_min or 25))
+    return "Error: " + str(r)
+
+
+def pausar_reanudar_sprint():
+    esc = _SPRINT_ESTADO.get("listener")
+    if esc is None or esc._cerrado:
+        return "No hay un sprint activo."
+    pausado = esc.pausar_alternar()
+    esc_c = _CONTADOR_ESTADO.get("listener")
+    if esc_c is not None:
+        esc_c._emitir_seguro()
+    return "Sprint en pausa." if pausado else "Sprint reanudado."
+
+
+def finalizar_sprint_completo(auto=False, carpeta_datos=""):
+    esc = _SPRINT_ESTADO.get("listener")
+    if esc is None or esc._cerrado:
+        return "No hay un sprint activo."
+    doc_sp = esc.doc
+    dt_ini = esc.dt_inicio
+    n_min = max(0.1, esc.tiempo_efectivo_seg() / 60.0)
+    try:
+        pal_fin = int(doc_sp.WordCount) if doc_sp is not None else esc.pal_inicio
+        titulo = str(getattr(doc_sp, "Title", "") or "Sin título") if doc_sp is not None else "Sin título"
+    except Exception:
+        pal_fin = esc.pal_inicio
+        titulo = "Sin título"
+    n_pal = pal_fin - esc.pal_inicio
+    ddir = esc.carpeta_datos or _datos_dir_actual(carpeta_datos)
+    meta_min = esc.meta_min
+    meta_pal = esc.meta_palabras
+    detener_monitor_sprint()
+    try:
+        _registrar_sprint_csv(ddir, dt_ini, n_min, n_pal, titulo)
+        if doc_sp is not None:
+            registrar_cierre_sprint(doc_sp, ddir, n_min, n_pal)
+    except Exception:
+        pass
+    if auto and os.name == "nt":
+        try:
+            import winsound
+            winsound.MessageBeep(getattr(winsound, "MB_ICONASTERISK", 0))
+        except Exception:
+            pass
+    ritmo = int(round(n_pal / n_min)) if n_min > 0.05 else 0
+    pref = "¡Meta cumplida! " if auto else "Sprint: "
+    if meta_pal > 0 and n_pal >= meta_pal:
+        return "%s+%d/%d pal. (%.1f min · %d ppm)" % (pref, n_pal, meta_pal, n_min, ritmo)
+    if meta_min > 0 and n_min >= meta_min:
+        return "%s+%d pal. en %.1f min (%d ppm)" % (pref, n_pal, n_min, ritmo)
+    return "Sprint: %+d pal. en %.1f min (%d ppm)" % (n_pal, n_min, ritmo)
+
+
+def cancelar_sprint_completo():
+    if not monitor_sprint_activo():
+        return "No hay sprint activo."
+    detener_monitor_sprint()
+    return "Sprint cancelado."
 
 
 def _leer_meta_diaria(carpeta_datos):
@@ -3198,13 +3411,15 @@ def registrar_cierre_sprint(doc, carpeta, minutos, palabras_netas):
         return "Error al registrar el cierre del sprint: %s" % e
 
 
-_CONTADOR_ESTADO = {
+_CONTADOR_ESTADO = _singleton_proceso("contador_estado", lambda: {
     "listener": None, "doc": None, "ctrl": None, "pid": None, "proc": None,
-    "palette_nonce": 0, "pal_inicio_sesion": None, "ts_inicio_sesion": 0.0,
+    "palette_nonce": 0, "retarget_nonce": 0, "pal_inicio_sesion": None, "ts_inicio_sesion": 0.0,
     "datos_dir": "", "ultimo_doc": "", "puente": None,
-}
+    "oculto_manual": False, "gdocs_estado_override": None, "gdocs_poller": None,
+    "gdocs_sync_en_curso": False,
+})
 import threading as _threading_contador
-_CONTADOR_LOCK = _threading_contador.Lock()
+_CONTADOR_LOCK = _singleton_proceso("contador_lock", _threading_contador.Lock)
 _CONTADOR_BASES = (unohelper.Base, XModifyListener, XSelectionChangeListener) if uno is not None else (object,)
 _CALLBACK_BASES = (unohelper.Base, XCallback) if uno is not None else (object,)
 
@@ -3351,10 +3566,20 @@ class _EscuchaContador(*_CONTADOR_BASES):
         # El documento se esta disponiendo: NO llamar de vuelta a su UNO
         # (removeModifyListener/removeSelectionChangeListener reentran al puente
         # durante el dispose: ese patron causo el cuelgue del sprint en A07/A09).
+        era_vigente = (_CONTADOR_ESTADO.get("listener") is self)
         self._cerrado = True
         self.doc = None  # no retener el documento dispuesto
         self.ctrl = None
         self._finalizar_recursos()
+        if era_vigente and uno is not None and not _CONTADOR_ESTADO.get("oculto_manual"):
+            try:
+                _t_rel = _threading_contador.Timer(
+                    0.35, lambda: _despachar_en_principal(_reabrir_hud_si_queda_writer)
+                )
+                _t_rel.daemon = True
+                _t_rel.start()
+            except Exception:
+                pass
 
     def cerrar(self):
         # Ruta normal (detener_contador): idempotente, con la marca _cerrado puesta
@@ -3374,6 +3599,44 @@ class _EscuchaContador(*_CONTADOR_BASES):
         except Exception:
             pass
         self._finalizar_recursos()
+
+    def retarget(self, nuevo_doc):
+        """Reengancha este listener al documento activo sin reiniciar el proceso HUD."""
+        if self._cerrado or nuevo_doc is None or nuevo_doc is self.doc:
+            return False
+        try:
+            if self.doc is not None:
+                self.doc.removeModifyListener(self)
+        except Exception:
+            pass
+        try:
+            if self.ctrl is not None:
+                self.ctrl.removeSelectionChangeListener(self)
+        except Exception:
+            pass
+        self.doc = nuevo_doc
+        self.ctrl = None
+        try:
+            self.ctrl = nuevo_doc.getCurrentController()
+        except Exception:
+            pass
+        try:
+            self._doc_titulo = str(getattr(nuevo_doc, "Title", "") or "Sin título")
+        except Exception:
+            self._doc_titulo = "Sin título"
+        self.cache_sin = (None, None)
+        self._cache_sin_ts = 0.0
+        try:
+            nuevo_doc.addModifyListener(self)
+            if self.ctrl is not None:
+                self.ctrl.addSelectionChangeListener(self)
+        except Exception:
+            pass
+        _CONTADOR_ESTADO["doc"] = nuevo_doc
+        _CONTADOR_ESTADO["ctrl"] = self.ctrl
+        _CONTADOR_ESTADO["retarget_nonce"] = int(_CONTADOR_ESTADO.get("retarget_nonce", 0)) + 1
+        self._emitir_seguro()
+        return True
 
     def _quizas_emitir(self):
         if self._cerrado:
@@ -3422,8 +3685,15 @@ class _EscuchaContador(*_CONTADOR_BASES):
         except Exception:
             pass
         if metrica == "oculto":
-            detener_contador()
-            return
+            if _CONTADOR_ESTADO.get("oculto_manual"):
+                detener_contador()
+                return
+            metrica = "palabras"
+            try:
+                with open(self.ruta_metrica, "w", encoding="utf-8") as f:
+                    f.write("palabras")
+            except Exception:
+                pass
         total_pal = int(self.doc.WordCount)
         total_car = int(self.doc.CharacterCount)
         if total_pal == 0 and total_car == 0:
@@ -3443,28 +3713,33 @@ class _EscuchaContador(*_CONTADOR_BASES):
             pass
 
         paginas = 0
+        doc_rect = None
         try:
             if self.ctrl is not None:
                 paginas = int(self.ctrl.getPropertyValue("PageCount"))
+                ps = self.ctrl.getFrame().getContainerWindow().getPosSize()
+                if ps.Width > 0 and ps.Height > 0:
+                    doc_rect = [int(ps.X), int(ps.Y), int(ps.Width), int(ps.Height)]
         except Exception:
             paginas = 0
         _rango_c, sel_txt = _obtener_seleccion(self.doc)
         sin_esp = None
         sel_sin = None
-        if metrica == "sin_espacios":
-            clave = (total_car, total_pal)
-            ahora_sin = time.time()
-            # En manuscritos largos (>50 KB) diferir el escaneo completo a >=5 s para no bloquear la edicion en vivo
-            en_enfriamiento = (total_car > 50000 and self.cache_sin[1] is not None
-                               and (ahora_sin - getattr(self, "_cache_sin_ts", 0.0)) < 5.0)
-            if self.cache_sin[0] != clave and not en_enfriamiento:
-                # split/join en C: ~4,5× más rápido que re.sub sobre una novela (650 KB: 6 ms vs 29 ms)
+        clave = (total_car, total_pal)
+        ahora_sin = time.time()
+        # En manuscritos largos (>50 KB) diferir el escaneo completo a >=3 s para no bloquear la edicion en vivo
+        en_enfriamiento = (total_car > 50000 and self.cache_sin[1] is not None
+                           and (ahora_sin - getattr(self, "_cache_sin_ts", 0.0)) < 3.0)
+        if self.cache_sin[0] != clave and not en_enfriamiento:
+            try:
                 sin_esp = len("".join(self.doc.Text.getString().split()))
                 self.cache_sin = (clave, sin_esp)
                 self._cache_sin_ts = ahora_sin
-            else:
+            except Exception:
                 sin_esp = self.cache_sin[1]
-            sel_sin = len("".join(sel_txt.split())) if sel_txt else 0
+        else:
+            sin_esp = self.cache_sin[1]
+        sel_sin = len("".join(sel_txt.split())) if sel_txt else 0
         statusbar_vis = False
         try:
             if self.ctrl is not None:
@@ -3474,12 +3749,30 @@ class _EscuchaContador(*_CONTADOR_BASES):
             statusbar_vis = False
         sprint_info = None
         _ls = _SPRINT_ESTADO.get("listener")
-        if _ls is not None:
+        if _ls is not None and not getattr(_ls, "_cerrado", False):
             try:
-                sprint_info = {"ganadas": int(self.doc.WordCount) - int(_ls.pal_inicio),
-                               "meta_palabras": int(_ls.meta_palabras), "meta_min": int(_ls.meta_min)}
+                sprint_info = {
+                    "ganadas": int(self.doc.WordCount) - int(_ls.pal_inicio),
+                    "meta_palabras": int(_ls.meta_palabras),
+                    "meta_min": int(_ls.meta_min),
+                    "inicio_ts": float(_ls.t_inicio),
+                    "pausado": bool(getattr(_ls, "pausado", False)),
+                    "pausado_acum": float(getattr(_ls, "pausado_acum", 0.0)),
+                    "pausa_desde_ts": float(getattr(_ls, "pausa_desde", 0.0)),
+                    "transcurrido_seg": float(_ls.tiempo_efectivo_seg()),
+                }
             except Exception:
                 sprint_info = None
+
+        gdocs_info = None
+        try:
+            gd = _importar_modulo_local("gdocs_sync")
+            if gd is not None:
+                gdocs_info = gd.resumen_estado_para_hud(_clave_doc_gdocs(self.doc))
+                if _CONTADOR_ESTADO.get("gdocs_estado_override"):
+                    gdocs_info["estado"] = _CONTADOR_ESTADO["gdocs_estado_override"]
+        except Exception:
+            gdocs_info = None
 
         # Estado Powerhouse (workspace, theme, meta, hoy, TTS, palette_nonce)
         ws_estado = {"workspace": "word", "theme": "word_gris_oscuro", "session_goal_words": 500, "dialogue_style": "raya"}
@@ -3507,6 +3800,7 @@ class _EscuchaContador(*_CONTADOR_BASES):
                  "sel_caracteres": len(sel_txt) if sel_txt else 0,
                  "sin_espacios": sin_esp, "sel_sin_espacios": sel_sin,
                  "statusbar": statusbar_vis, "sprint": sprint_info,
+                 "gdocs": gdocs_info,
                  "metrica": metrica, "ts": int(time.time() * 1000),
                  "palabras_sesion": pal_sesion,
                  "palabras_hoy": pal_hoy_hist + pal_sesion,
@@ -3518,6 +3812,8 @@ class _EscuchaContador(*_CONTADOR_BASES):
                  "show_rulers": bool(ws_estado.get("show_rulers", False)),
                  "tts_activo": _TTS.esta_activo() if _TTS is not None else False,
                  "palette_nonce": int(_CONTADOR_ESTADO.get("palette_nonce", 0)),
+                 "retarget_nonce": int(_CONTADOR_ESTADO.get("retarget_nonce", 0)),
+                 "doc_rect": doc_rect,
                  "documento": self._doc_titulo}
         import threading as _th
         tmp = "%s.%d.tmp" % (self.ruta_json, _th.get_ident())
@@ -3624,6 +3920,16 @@ def iniciar_contador(doc, ruta_json, ruta_metrica, lanzar=True, ruta_log=None):
     detener_contador()
     esc = None
     try:
+        if lanzar:
+            _CONTADOR_ESTADO["oculto_manual"] = False
+            if ruta_metrica and os.path.exists(ruta_metrica):
+                try:
+                    with open(ruta_metrica, encoding="utf-8") as fm:
+                        if fm.read().strip() == "oculto":
+                            with open(ruta_metrica, "w", encoding="utf-8") as fw:
+                                fw.write("palabras")
+                except Exception:
+                    pass
         esc = _EscuchaContador(doc, ruta_json, ruta_metrica)
         doc.addModifyListener(esc)
         ctrl = esc.ctrl
@@ -3680,6 +3986,7 @@ def iniciar_contador(doc, ruta_json, ruta_metrica, lanzar=True, ruta_log=None):
                     _CONTADOR_ESTADO["puente"] = puente
                 except Exception:
                     pass
+            _iniciar_poller_gdocs()
             # ConcentracionEn oculta la barra de estado justo despues de iniciar_contador:
             # reemitir brevemente para actualizar statusbar=False y asentar el margen inferior.
             try:
@@ -3695,10 +4002,13 @@ def iniciar_contador(doc, ruta_json, ruta_metrica, lanzar=True, ruta_log=None):
         return "Error: %s" % e
 
 
-def detener_contador():
+def detener_contador(ocultar_manual=False):
     # Ruta NORMAL (no disposing): delega en cerrar(), que pone _cerrado antes de
     # tocar UNO, quita los listeners exactamente una vez, limpia el estado global
     # solo si ese listener sigue vigente y termina el proceso de la pildora.
+    if ocultar_manual:
+        _CONTADOR_ESTADO["oculto_manual"] = True
+    _detener_poller_gdocs()
     esc = _CONTADOR_ESTADO.get("listener")
     if esc is not None:
         esc.cerrar()
@@ -3748,8 +4058,8 @@ MAPA_CAMBIOS_UNO = {
 }
 
 _TTS = None
-_VENTANAS_HIJAS = []
-_HIJAS_LOCK = _threading_contador.Lock()
+_VENTANAS_HIJAS = _singleton_proceso("ventanas_hijas", list)
+_HIJAS_LOCK = _singleton_proceso("hijas_lock", _threading_contador.Lock)
 
 
 def _obtener_tts():
@@ -3803,8 +4113,169 @@ def _datos_dir_actual(datos_dir=""):
         return datos_dir
     if _CONTADOR_ESTADO.get("datos_dir"):
         return _CONTADOR_ESTADO["datos_dir"]
+    try:
+        rutas_cfg = os.path.join(_dir_scripts_python(), "aquarius_paths.json")
+        if os.path.isfile(rutas_cfg):
+            with open(rutas_cfg, encoding="utf-8") as f:
+                dd = json.load(f).get("datos_dir", "")
+                if dd:
+                    return dd
+    except Exception:
+        pass
     udir = _user_dir_actual()
     return os.path.join(udir, "datos") if udir else tempfile.gettempdir()
+
+
+def _emitir_resp_hud(payload):
+    try:
+        ddir = _datos_dir_actual()
+        if not ddir:
+            return
+        hp = _importar_modulo_local("herramientas_prosa")
+        if hp:
+            hp._atomico_escribir_json(os.path.join(ddir, "aquarius-resp.json"), payload)
+    except Exception:
+        pass
+
+
+def _es_vista_writer_visible(doc):
+    if uno is None or doc is None:
+        return False
+    try:
+        if not doc.supportsService("com.sun.star.text.TextDocument"):
+            return False
+        ctrl = doc.getCurrentController()
+        if ctrl is None:
+            return False
+        cw = ctrl.getFrame().getContainerWindow()
+        if cw is None or not cw.isVisible():
+            return False
+        ps = cw.getPosSize()
+        return ps.Width > 0 and ps.Height > 0
+    except Exception:
+        return False
+
+
+def _asegurar_contador_en(doc, datos_dir=""):
+    if doc is None:
+        return "Error: sin documento."
+    ddir = _datos_dir_actual(datos_dir)
+    os.makedirs(ddir, exist_ok=True)
+    return iniciar_contador(
+        doc,
+        os.path.join(ddir, "contador-metricas.json"),
+        os.path.join(ddir, "contador-metrica.txt"),
+        True,
+        os.path.join(ddir, "contador-overlay.log"),
+    )
+
+
+def _reabrir_hud_si_queda_writer():
+    """Si se cerró el documento vigilado pero queda otra ventana Writer visible, releva el HUD a ella."""
+    if uno is None or contador_activo() or _CONTADOR_ESTADO.get("oculto_manual"):
+        return
+    try:
+        ug = _importar_modulo_local("ui_guard")
+        udir = _user_dir_actual()
+        ws = ug.cargar_estado_workspace(udir) if (ug and udir) else {}
+        if not bool(ws.get("show_hud", True)):
+            return
+    except Exception:
+        pass
+    cand = _doc_activo()
+    if not _es_vista_writer_visible(cand):
+        cand = None
+        try:
+            desk = _servicio("com.sun.star.frame.Desktop")
+            comps = desk.getComponents().createEnumeration() if desk else None
+            while comps is not None and comps.hasMoreElements():
+                c = comps.nextElement()
+                if _es_vista_writer_visible(c):
+                    cand = c
+                    break
+        except Exception:
+            cand = None
+    if cand is not None:
+        _asegurar_contador_en(cand)
+
+
+def _extraer_doc_de_evento(args):
+    if args:
+        ev = args[0]
+        try:
+            src = getattr(ev, "Source", None)
+            if src is not None and src.supportsService("com.sun.star.text.TextDocument"):
+                return src
+        except Exception:
+            pass
+    return _doc_activo()
+
+
+def evento_vista_creada(*args):
+    """Hook OnViewCreated: inicia el contador flotante Google Docs si show_hud está activo en vista visible."""
+    doc = _extraer_doc_de_evento(args)
+    if not _es_vista_writer_visible(doc):
+        return
+    if _CONTADOR_ESTADO.get("oculto_manual"):
+        return
+    try:
+        ug = _importar_modulo_local("ui_guard")
+        udir = _user_dir_actual()
+        ws = ug.cargar_estado_workspace(udir) if (ug and udir) else {}
+        if not bool(ws.get("show_hud", True)):
+            return
+    except Exception:
+        pass
+    if not contador_activo():
+        _asegurar_contador_en(doc)
+    else:
+        esc = _CONTADOR_ESTADO.get("listener")
+        if esc is not None and _CONTADOR_ESTADO.get("doc") is not doc:
+            esc.retarget(doc)
+
+
+def evento_foco_vista(*args):
+    """Hook OnFocus: sigue la ventana Writer activa o reabre el HUD si cerró otro documento."""
+    doc = _extraer_doc_de_evento(args)
+    if not _es_vista_writer_visible(doc):
+        return
+    if _CONTADOR_ESTADO.get("oculto_manual"):
+        return
+    try:
+        ug = _importar_modulo_local("ui_guard")
+        udir = _user_dir_actual()
+        ws = ug.cargar_estado_workspace(udir) if (ug and udir) else {}
+        if not bool(ws.get("show_hud", True)):
+            return
+    except Exception:
+        pass
+    if contador_activo():
+        esc = _CONTADOR_ESTADO.get("listener")
+        if esc is not None and _CONTADOR_ESTADO.get("doc") is not doc:
+            esc.retarget(doc)
+    else:
+        _asegurar_contador_en(doc)
+
+
+def evento_documento_guardado(*args):
+    """Hook OnSaveDone/OnSaveAsDone: dispara sincronización automática con Google Docs si está vinculado."""
+    doc = _extraer_doc_de_evento(args)
+    if not _es_vista_writer_visible(doc):
+        return
+    try:
+        gd = _importar_modulo_local("gdocs_sync")
+        if gd is None or not gd.cargar_token():
+            return
+        clave = _clave_doc_gdocs(doc)
+        vin = gd.obtener_vinculo(clave)
+        cfg = gd.cargar_links().get("settings") or {}
+        if not vin or not vin.get("doc_id"):
+            return
+        if not bool(vin.get("auto_sync", True)) or not bool(cfg.get("auto_sync_on_save", True)):
+            return
+        gdocs_sincronizar_doc(doc, forzar_direccion="", motivo="autosave")
+    except Exception:
+        pass
 
 
 def abrir_paleta_comandos(doc=None):
@@ -4494,10 +4965,430 @@ def _aplicar_preferencias_vivo(doc, prefs):
                     lm.hideElement("private:resource/statusbar/statusbar")
         except Exception:
             pass
+    if "show_hud" in prefs:
+        if prefs["show_hud"]:
+            _CONTADOR_ESTADO["oculto_manual"] = False
+            if d is not None and not contador_activo() and _es_vista_writer_visible(d):
+                _asegurar_contador_en(d)
+        else:
+            _CONTADOR_ESTADO["oculto_manual"] = True
+            detener_contador()
     esc = _CONTADOR_ESTADO.get("listener")
     if esc is not None:
         esc._emitir_seguro()
     return "Preferencias actualizadas."
+
+
+# ==============================================================================
+# 11. Puente Google Docs Sync (OAuth2 + Drive v3)
+# ==============================================================================
+
+_GDOCS_ULTIMA_CLAVE_POR_UID = _singleton_proceso("gdocs_uid_map", dict)
+
+
+def _clave_doc_gdocs(doc):
+    if doc is None:
+        return ""
+    nueva = ""
+    try:
+        if doc.hasLocation():
+            url = doc.getURL() or ""
+            if url.lower().startswith("file:"):
+                nueva = uno.fileUrlToSystemPath(url)
+    except Exception:
+        pass
+    if not nueva:
+        try:
+            titulo = str(getattr(doc, "Title", "") or "Sin título").strip() or "Sin título"
+        except Exception:
+            titulo = "Sin título"
+        nueva = "untitled:" + titulo
+
+    try:
+        uid = str(getattr(doc, "RuntimeUID", "") or "")
+        if uid:
+            previa = _GDOCS_ULTIMA_CLAVE_POR_UID.get(uid, "")
+            if previa and previa != nueva and previa.startswith("untitled:") and not nueva.startswith("untitled:"):
+                gd = _importar_modulo_local("gdocs_sync")
+                if gd is not None:
+                    gd.migrar_vinculo(previa, nueva)
+            if len(_GDOCS_ULTIMA_CLAVE_POR_UID) > 128:
+                _GDOCS_ULTIMA_CLAVE_POR_UID.clear()
+            _GDOCS_ULTIMA_CLAVE_POR_UID[uid] = nueva
+    except Exception:
+        pass
+    return nueva
+
+
+def _sha256_contenido_doc(doc):
+    try:
+        bloques = _extraer_bloques_doc(doc)
+        crudo = json.dumps(bloques, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        import hashlib as _hs
+        return _hs.sha256(crudo).hexdigest()
+    except Exception:
+        try:
+            import hashlib as _hs
+            return _hs.sha256((doc.Text.getString() or "").encode("utf-8")).hexdigest()
+        except Exception:
+            return ""
+
+
+def _exportar_docx_limpio_bytes(doc):
+    """Exporta oDoc a .docx limpio (sin colores oscuros del tema AQUARIUS/Dark Castle)."""
+    tmp_dir = tempfile.mkdtemp(prefix="aq-gdocs-")
+    tmp_odt = os.path.join(tmp_dir, "doc.odt")
+    tmp_docx = os.path.join(tmp_dir, "doc.docx")
+    copia = None
+    try:
+        doc.storeToURL(uno.systemPathToFileUrl(tmp_odt), (_pv("FilterName", "writer8"), _pv("Overwrite", True)))
+        desk = _servicio("com.sun.star.frame.Desktop")
+        copia = desk.loadComponentFromURL(
+            uno.systemPathToFileUrl(tmp_odt), "_blank", 0, (_pv("Hidden", True),)
+        )
+        limpiar_colores_tema_doc(copia)
+        copia.storeToURL(
+            uno.systemPathToFileUrl(tmp_docx),
+            (_pv("FilterName", "MS Word 2007 XML"), _pv("Overwrite", True)),
+        )
+        with open(tmp_docx, "rb") as f:
+            return f.read()
+    finally:
+        if copia is not None:
+            try:
+                copia.close(True)
+            except Exception:
+                pass
+        try:
+            import shutil as _sh
+            _sh.rmtree(tmp_dir, ignore_errors=True)
+        except Exception:
+            pass
+
+
+def _aplicar_pull_en_doc(doc, clave_local, res_pull):
+    """Aplica la versión descargada de Google Docs en Writer tras guardar respaldo local."""
+    gd = _importar_modulo_local("gdocs_sync")
+    if gd is None or doc is None:
+        return "Falta gdocs_sync.py"
+    remote_bytes = res_pull.get("remote_bytes") or b""
+    if not remote_bytes:
+        return "Archivo descargado vacío."
+
+    es_ruta_real = bool(clave_local) and not clave_local.lower().startswith("untitled:")
+    if es_ruta_real and os.path.isfile(clave_local):
+        gd.respaldar_archivo_local(clave_local)
+
+    tmp_dir = tempfile.mkdtemp(prefix="aq-pull-")
+    tmp_docx = os.path.join(tmp_dir, "pull.docx")
+    copia = None
+    try:
+        with open(tmp_docx, "wb") as f:
+            f.write(remote_bytes)
+
+        if es_ruta_real:
+            ext = os.path.splitext(clave_local)[1].lower()
+            if ext == ".docx":
+                tmp_dst = clave_local + ".pull-tmp"
+                with open(tmp_dst, "wb") as f:
+                    f.write(remote_bytes)
+                os.replace(tmp_dst, clave_local)
+            else:
+                desk = _servicio("com.sun.star.frame.Desktop")
+                copia = desk.loadComponentFromURL(
+                    uno.systemPathToFileUrl(tmp_docx), "_blank", 0, (_pv("Hidden", True),)
+                )
+                tmp_odt = clave_local + ".pull-tmp"
+                copia.storeToURL(
+                    uno.systemPathToFileUrl(tmp_odt),
+                    (_pv("FilterName", "writer8"), _pv("Overwrite", True)),
+                )
+                copia.close(True)
+                copia = None
+                os.replace(tmp_odt, clave_local)
+            try:
+                doc.setModified(False)
+                frame = doc.getCurrentController().getFrame()
+                recargado = frame.loadComponentFromURL(uno.systemPathToFileUrl(clave_local), "_self", 0, ())
+                nuevo_sha = _sha256_contenido_doc(recargado or doc)
+            except Exception:
+                nuevo_sha = _sha256_contenido_doc(doc)
+        else:
+            desk = _servicio("com.sun.star.frame.Desktop")
+            recargado = desk.loadComponentFromURL(uno.systemPathToFileUrl(tmp_docx), "_blank", 0, ())
+            nuevo_sha = _sha256_contenido_doc(recargado or doc)
+
+        vin = dict(res_pull.get("link") or gd.obtener_vinculo(clave_local) or {})
+        vin["last_remote_mtime"] = str(res_pull.get("remote_mtime") or "")
+        vin["last_local_sha256"] = nuevo_sha
+        vin["last_sync_iso"] = datetime.datetime.now().astimezone().isoformat(timespec="seconds")
+        vin["last_status"] = "sincronizado"
+        vin["last_error"] = ""
+        gd.guardar_vinculo(clave_local, vin)
+        return res_pull.get("mensaje") or "Actualizado desde Google Docs."
+    finally:
+        if copia is not None:
+            try:
+                copia.close(True)
+            except Exception:
+                pass
+        try:
+            import shutil as _sh
+            _sh.rmtree(tmp_dir, ignore_errors=True)
+        except Exception:
+            pass
+
+
+def _despachar_en_principal(fn):
+    try:
+        ac = _servicio("com.sun.star.awt.AsyncCallback")
+        ac.addCallback(_CallbackUNO(fn), None)
+    except Exception:
+        try:
+            fn()
+        except Exception:
+            pass
+
+
+def gdocs_abrir_gestor(doc=None, modo="gestor"):
+    d = _doc_activo(doc)
+    clave = _clave_doc_gdocs(d) if d is not None else ""
+    titulo = str(getattr(d, "Title", "") or "Sin título") if d is not None else "Sin título"
+    ddir = _datos_dir_actual()
+    cmd_path = os.path.join(ddir, "aquarius-cmd.json")
+    oscuro = "1"
+    try:
+        ug = _importar_modulo_local("ui_guard")
+        et = _importar_modulo_local("estudio_temas")
+        if ug and et:
+            ws = ug.cargar_estado_workspace(_user_dir_actual())
+            t = et.resolver_tema(ws.get("theme", "word_gris_oscuro"))
+            oscuro = "1" if int(t.get("application_appearance", 2)) == 2 else "0"
+    except Exception:
+        pass
+    return _lanzar_script_ui("gdocs_sync.py", [
+        "--modo", modo, "--doc-key", clave, "--doc-titulo", titulo, "--cmd", cmd_path, "--oscuro", oscuro
+    ])
+
+
+def gdocs_crear_y_vincular(doc=None):
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: sin documento Writer activo."
+    gd = _importar_modulo_local("gdocs_sync")
+    if gd is None:
+        return "Error: falta gdocs_sync.py"
+    if not gd.cargar_token():
+        gdocs_abrir_gestor(d)
+        return "Conecta tu cuenta de Google en el gestor."
+    clave = _clave_doc_gdocs(d)
+    titulo = re.sub(r"\.(odt|docx|md)$", "", str(getattr(d, "Title", "") or "Sin título"), flags=re.I)
+    docx_bytes = _exportar_docx_limpio_bytes(d)
+    sha_cont = _sha256_contenido_doc(d)
+    _CONTADOR_ESTADO["gdocs_estado_override"] = "sincronizando"
+    esc = _CONTADOR_ESTADO.get("listener")
+    if esc is not None:
+        esc._emitir_seguro()
+
+    def _hilo():
+        try:
+            creado = gd.crear_google_doc_desde_docx(titulo, docx_bytes)
+            vin = {
+                "local_path": clave if not clave.startswith("untitled:") else "",
+                "doc_id": creado["id"],
+                "doc_title": creado.get("name") or titulo,
+                "doc_url": creado.get("webViewLink") or f"https://docs.google.com/document/d/{creado['id']}/edit",
+                "auto_sync": True,
+                "last_remote_mtime": str(creado.get("modifiedTime") or ""),
+                "last_local_sha256": sha_cont,
+                "last_sync_iso": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+                "last_status": "sincronizado",
+                "last_error": "",
+            }
+            gd.guardar_vinculo(clave, vin)
+            _emitir_resp_hud({"ok": True, "mensaje": f"☁ Vinculado: {vin['doc_title']}"})
+        except Exception as exc:
+            _emitir_resp_hud({"ok": False, "mensaje": "☁ Error: " + str(exc)[:40]})
+        finally:
+            _CONTADOR_ESTADO["gdocs_estado_override"] = None
+            _despachar_en_principal(lambda: _CONTADOR_ESTADO.get("listener") and _CONTADOR_ESTADO["listener"]._emitir_seguro())
+
+    _threading_contador.Thread(target=_hilo, daemon=True).start()
+    return "Creando Google Doc y vinculando…"
+
+
+def gdocs_sincronizar_doc(doc=None, forzar_direccion="", motivo="manual"):
+    d = _doc_activo(doc)
+    if d is None:
+        return "Error: sin documento Writer activo."
+    gd = _importar_modulo_local("gdocs_sync")
+    if gd is None:
+        return "Error: falta gdocs_sync.py"
+    if not gd.cargar_token():
+        if motivo == "manual":
+            gdocs_abrir_gestor(d)
+        return "Conecta tu cuenta de Google en el gestor."
+    clave = _clave_doc_gdocs(d)
+    vin = gd.obtener_vinculo(clave)
+    if not vin or not vin.get("doc_id"):
+        if motivo == "manual":
+            return gdocs_crear_y_vincular(d)
+        return "Documento sin vincular."
+    if _CONTADOR_ESTADO.get("gdocs_sync_en_curso"):
+        return "Sincronización ya en curso."
+
+    titulo = re.sub(r"\.(odt|docx|md)$", "", str(getattr(d, "Title", "") or "Sin título"), flags=re.I)
+    docx_bytes = _exportar_docx_limpio_bytes(d)
+    sha_cont = _sha256_contenido_doc(d)
+    _CONTADOR_ESTADO["gdocs_sync_en_curso"] = True
+    _CONTADOR_ESTADO["gdocs_estado_override"] = "sincronizando"
+    esc = _CONTADOR_ESTADO.get("listener")
+    if esc is not None:
+        esc._emitir_seguro()
+
+    def _hilo():
+        try:
+            res = gd.sincronizar_documento_datos(
+                clave, titulo, docx_bytes, local_content_sha256=sha_cont, forzar_direccion=forzar_direccion
+            )
+            est = res.get("estado")
+            if est == "pull":
+                def _aplicar():
+                    msg = _aplicar_pull_en_doc(d, clave, res)
+                    _emitir_resp_hud({"ok": True, "mensaje": "☁ " + msg})
+                    if _CONTADOR_ESTADO.get("listener"):
+                        _CONTADOR_ESTADO["listener"]._emitir_seguro()
+                _despachar_en_principal(_aplicar)
+            elif est == "conflicto":
+                _emitir_resp_hud({"ok": False, "mensaje": "☁ Conflicto: elige versión"})
+                _despachar_en_principal(lambda: gdocs_abrir_gestor(d, modo="conflicto"))
+            else:
+                if motivo == "manual" or not res.get("ok"):
+                    pref = "☁ " if res.get("ok") else "☁ Error: "
+                    _emitir_resp_hud({"ok": bool(res.get("ok")), "mensaje": pref + str(res.get("mensaje") or "")})
+        except Exception as exc:
+            _emitir_resp_hud({"ok": False, "mensaje": "☁ Error: " + str(exc)[:40]})
+        finally:
+            _CONTADOR_ESTADO["gdocs_sync_en_curso"] = False
+            _CONTADOR_ESTADO["gdocs_estado_override"] = None
+            _despachar_en_principal(lambda: _CONTADOR_ESTADO.get("listener") and _CONTADOR_ESTADO["listener"]._emitir_seguro())
+
+    _threading_contador.Thread(target=_hilo, daemon=True).start()
+    return "Sincronizando con Google Docs…"
+
+
+def gdocs_abrir_en_writer(doc_id, doc_title="", doc_url=""):
+    gd = _importar_modulo_local("gdocs_sync")
+    if gd is None:
+        return "Error: falta gdocs_sync.py"
+    if not gd.cargar_token():
+        return "Error: conecta tu cuenta de Google primero."
+    links_cfg = gd.cargar_links().get("settings") or {}
+    carpeta = links_cfg.get("local_docs_dir") or os.path.join(os.path.expanduser("~"), "Documents", "Google Docs")
+    os.makedirs(carpeta, exist_ok=True)
+    nombre = re.sub(r'[\\/:*?"<>|]+', "-", str(doc_title or doc_id)).strip() or doc_id
+    destino_odt = os.path.join(carpeta, nombre + ".odt")
+
+    meta = gd.obtener_metadatos_doc(doc_id)
+    raw_docx = gd.descargar_google_doc_como(doc_id, formato="docx")
+    tmp_dir = tempfile.mkdtemp(prefix="aq-open-gd-")
+    tmp_docx = os.path.join(tmp_dir, "in.docx")
+    copia = None
+    try:
+        with open(tmp_docx, "wb") as f:
+            f.write(raw_docx)
+        desk = _servicio("com.sun.star.frame.Desktop")
+        copia = desk.loadComponentFromURL(uno.systemPathToFileUrl(tmp_docx), "_blank", 0, (_pv("Hidden", True),))
+        copia.storeToURL(uno.systemPathToFileUrl(destino_odt), (_pv("FilterName", "writer8"), _pv("Overwrite", True)))
+        copia.close(True)
+        copia = None
+    finally:
+        if copia is not None:
+            try:
+                copia.close(True)
+            except Exception:
+                pass
+        try:
+            import shutil as _sh
+            _sh.rmtree(tmp_dir, ignore_errors=True)
+        except Exception:
+            pass
+
+    doc_nuevo = _servicio("com.sun.star.frame.Desktop").loadComponentFromURL(
+        uno.systemPathToFileUrl(destino_odt), "_blank", 0, ()
+    )
+    sha_cont = _sha256_contenido_doc(doc_nuevo)
+    gd.guardar_vinculo(destino_odt, {
+        "local_path": destino_odt,
+        "doc_id": doc_id,
+        "doc_title": meta.get("name") or doc_title or nombre,
+        "doc_url": meta.get("webViewLink") or doc_url or f"https://docs.google.com/document/d/{doc_id}/edit",
+        "auto_sync": True,
+        "last_remote_mtime": str(meta.get("modifiedTime") or ""),
+        "last_local_sha256": sha_cont,
+        "last_sync_iso": datetime.datetime.now().astimezone().isoformat(timespec="seconds"),
+        "last_status": "sincronizado",
+        "last_error": "",
+    })
+    return f"Abierto desde Google Docs: {nombre}.odt"
+
+
+class _PollerGoogleDocs:
+    def __init__(self):
+        self._stop = _threading_contador.Event()
+        self._hilo = None
+
+    def iniciar(self):
+        if self._hilo is not None:
+            return
+        self._hilo = _threading_contador.Thread(target=self._bucle, daemon=True)
+        self._hilo.start()
+
+    def detener(self):
+        self._stop.set()
+
+    def _bucle(self):
+        while not self._stop.wait(60.0):
+            try:
+                if _CONTADOR_ESTADO.get("gdocs_sync_en_curso"):
+                    continue
+                d = _CONTADOR_ESTADO.get("doc")
+                if d is None:
+                    continue
+                gd = _importar_modulo_local("gdocs_sync")
+                if gd is None or not gd.cargar_token():
+                    continue
+                cfg = gd.cargar_links().get("settings") or {}
+                if not bool(cfg.get("auto_sync_on_save", True)):
+                    continue
+                clave = _clave_doc_gdocs(d)
+                vin = gd.obtener_vinculo(clave)
+                if not vin or not vin.get("doc_id") or not bool(vin.get("auto_sync", True)):
+                    continue
+                meta = gd.obtener_metadatos_doc(vin["doc_id"])
+                rmt = str(meta.get("modifiedTime") or "")
+                if rmt and rmt != str(vin.get("last_remote_mtime") or ""):
+                    _despachar_en_principal(lambda doc_ref=d: gdocs_sincronizar_doc(doc_ref, motivo="poller"))
+            except Exception:
+                pass
+
+
+def _iniciar_poller_gdocs():
+    p = _CONTADOR_ESTADO.get("gdocs_poller")
+    if p is None:
+        p = _PollerGoogleDocs()
+        p.iniciar()
+        _CONTADOR_ESTADO["gdocs_poller"] = p
+
+
+def _detener_poller_gdocs():
+    p = _CONTADOR_ESTADO.get("gdocs_poller")
+    if p is not None:
+        try:
+            p.detener()
+        except Exception:
+            pass
+        _CONTADOR_ESTADO["gdocs_poller"] = None
 
 
 class _CallbackUNO(*_CALLBACK_BASES):
@@ -4601,6 +5492,91 @@ class _PuenteComandos:
                 prov = _servicio("com.sun.star.script.provider.MasterScriptProviderFactory").createScriptProvider("")
                 prov.getScript("vnd.sun.star.script:Escritura.Escritura.SprintDeEscritura?language=Basic&location=application").invoke((), (), ())
                 return {"ok": True, "mensaje": "Sprint alternado."}
+            if accion == "sprint_iniciar":
+                msg = iniciar_sprint_completo(
+                    doc, meta_min=int(cmd.get("meta_min", 25) or 0),
+                    meta_palabras=int(cmd.get("meta_palabras", 0) or 0), carpeta_datos=ddir,
+                )
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "sprint_pausar":
+                msg = pausar_reanudar_sprint()
+                return {"ok": True, "mensaje": msg}
+            if accion == "sprint_terminar":
+                msg = finalizar_sprint_completo(auto=False, carpeta_datos=ddir)
+                return {"ok": True, "mensaje": msg}
+            if accion == "sprint_cancelar":
+                msg = cancelar_sprint_completo()
+                return {"ok": True, "mensaje": msg}
+            if accion == "sprint_estadisticas":
+                prov = _servicio("com.sun.star.script.provider.MasterScriptProviderFactory").createScriptProvider("")
+                prov.getScript("vnd.sun.star.script:Escritura.Escritura.EstadisticasSprints?language=Basic&location=application").invoke((), (), ())
+                return {"ok": True, "mensaje": "Estadísticas mostradas."}
+            if accion == "sprint_panel_calc":
+                generar_panel_calc_sprints(ddir, True)
+                return {"ok": True, "mensaje": "Panel de estadísticas abierto."}
+            if accion == "ocultar_hud":
+                _CONTADOR_ESTADO["oculto_manual"] = True
+                detener_contador()
+                return {"ok": True, "mensaje": "HUD oculto."}
+            if accion == "gdocs_abrir_gestor":
+                msg = gdocs_abrir_gestor(doc, modo=cmd.get("modo", "gestor"))
+                return {"ok": not msg.startswith("Error"), "mensaje": "Abriendo Google Docs Sync…"}
+            if accion == "gdocs_sincronizar_ahora":
+                msg = gdocs_sincronizar_doc(doc, forzar_direccion=cmd.get("direccion", ""), motivo="manual")
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "gdocs_vincular_nuevo":
+                msg = gdocs_crear_y_vincular(doc)
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "gdocs_vincular_existente":
+                gd = _importar_modulo_local("gdocs_sync")
+                if gd is None:
+                    return {"ok": False, "mensaje": "Falta gdocs_sync.py"}
+                clave = _clave_doc_gdocs(doc)
+                gd.guardar_vinculo(clave, {
+                    "local_path": clave if not clave.startswith("untitled:") else "",
+                    "doc_id": cmd.get("doc_id", ""),
+                    "doc_title": cmd.get("doc_title", ""),
+                    "doc_url": cmd.get("doc_url", ""),
+                    "auto_sync": True,
+                    "last_remote_mtime": "",
+                    "last_local_sha256": "",
+                    "last_status": "vinculado",
+                })
+                msg = gdocs_sincronizar_doc(doc, forzar_direccion="push", motivo="manual")
+                return {"ok": True, "mensaje": msg}
+            if accion == "gdocs_abrir_en_writer":
+                msg = gdocs_abrir_en_writer(cmd.get("doc_id", ""), cmd.get("doc_title", ""), cmd.get("doc_url", ""))
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "gdocs_toggle_autosync":
+                gd = _importar_modulo_local("gdocs_sync")
+                if gd is not None:
+                    val = bool(cmd.get("valor", True))
+                    gd.actualizar_config_sync({"auto_sync_on_save": val})
+                    clave = _clave_doc_gdocs(doc)
+                    vin = gd.obtener_vinculo(clave)
+                    if vin:
+                        vin["auto_sync"] = val
+                        gd.guardar_vinculo(clave, vin)
+                    esc_c = _CONTADOR_ESTADO.get("listener")
+                    if esc_c is not None:
+                        esc_c._emitir_seguro()
+                    return {"ok": True, "mensaje": "Auto-sync " + ("activado" if val else "pausado")}
+                return {"ok": False, "mensaje": "Falta gdocs_sync.py"}
+            if accion == "gdocs_abrir_web":
+                gd = _importar_modulo_local("gdocs_sync")
+                vin = gd.obtener_vinculo(_clave_doc_gdocs(doc)) if gd else None
+                url = (vin or {}).get("doc_url") or "https://docs.google.com"
+                import webbrowser as _wb
+                _wb.open(url)
+                return {"ok": True, "mensaje": "Abriendo Google Docs…"}
+            if accion == "gdocs_resolver_conflicto":
+                msg = gdocs_sincronizar_doc(doc, forzar_direccion=cmd.get("direccion", "push"), motivo="manual")
+                return {"ok": not msg.startswith("Error"), "mensaje": msg}
+            if accion == "gdocs_refrescar_estado":
+                esc_c = _CONTADOR_ESTADO.get("listener")
+                if esc_c is not None:
+                    esc_c._emitir_seguro()
+                return {"ok": True, "mensaje": "Estado actualizado."}
             if accion == "guardar_snapshot":
                 msg = guardar_snapshot_doc(doc, ddir, nota=cmd.get("nota", ""), abrir_diff=bool(cmd.get("abrir_diff", True)))
                 return {"ok": not msg.startswith("Error"), "mensaje": msg}
@@ -4670,4 +5646,15 @@ g_exportedScripts = (
     aplicar_geometria_pagina,
     cambiar_espacio_trabajo,
     cambiar_tema_powerhouse,
+    iniciar_sprint_completo,
+    pausar_reanudar_sprint,
+    finalizar_sprint_completo,
+    cancelar_sprint_completo,
+    sprint_estado_json,
+    evento_vista_creada,
+    evento_foco_vista,
+    evento_documento_guardado,
+    gdocs_abrir_gestor,
+    gdocs_crear_y_vincular,
+    gdocs_sincronizar_doc,
 )
