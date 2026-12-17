@@ -674,6 +674,148 @@ def main():
         "Google Docs UI: una sola operación activa y solo la respuesta final con op_id correcto la cierra",
         det21)
 
+    # ---------------- PH22: invalid_grant → «reconectar» sin bucle de HTTP 400 (F0.2) ----------------
+    try:
+        with tempfile.TemporaryDirectory(prefix="ph22-") as tmp22:
+            gd.guardar_client_config(json.dumps({"installed": {
+                "client_id": "123-abc.apps.googleusercontent.com", "client_secret": "sec_x",
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token"}}), base_dir=tmp22)
+            gd.guardar_token({"access_token": "viejo", "refresh_token": "ref_revocado",
+                              "expires_at": 0, "email": "x@example.com"}, base_dir=tmp22)
+            llamadas22 = []
+
+            def _mock22(method, url, headers=None, body=None, timeout=25):
+                llamadas22.append((method, url))
+                if "oauth2.googleapis.com/token" in url:
+                    return (400, {}, b'{"error":"invalid_grant","error_description":"Token has been expired or revoked."}')
+                return (200, {}, b"{}")
+
+            local22 = os.path.join(tmp22, "Cap.odt")
+            gd.guardar_vinculo(local22, {"local_path": local22, "doc_id": "gdoc_22", "doc_title": "Cap",
+                                         "auto_sync": True, "last_remote_mtime": "t0",
+                                         "last_local_sha256": "s0", "last_status": "sincronizado"}, base_dir=tmp22)
+            r1_22 = gd.sincronizar_documento_datos(local22, "Cap", b"D", local_content_sha256="s1",
+                                                   base_dir=tmp22, _http_fn=_mock22)
+            n1_22 = len(llamadas22)
+            r2_22 = gd.sincronizar_documento_datos(local22, "Cap", b"D", local_content_sha256="s1",
+                                                   base_dir=tmp22, _http_fn=_mock22)
+            n2_22 = len(llamadas22)
+            try:
+                gd.asegurar_token_valido(base_dir=tmp22, _http_fn=_mock22)
+                lanza22 = False
+            except gd.ReconexionRequerida:
+                lanza22 = True
+            n3_22 = len(llamadas22)
+            hud22 = gd.resumen_estado_para_hud(local22, base_dir=tmp22)
+            flag22 = gd.requiere_reconexion(base_dir=tmp22)
+            gd.guardar_token({"access_token": "nuevo", "refresh_token": "ref_2",
+                              "expires_at": 9e12, "email": "x@example.com"}, base_dir=tmp22)
+            flag_tras22 = gd.requiere_reconexion(base_dir=tmp22)
+            ok_ph22 = (
+                r1_22.get("estado") == "reconectar" and r1_22.get("ok") is False
+                and n1_22 == 1 and n2_22 == n1_22 and n3_22 == n1_22
+                and r2_22.get("estado") == "reconectar" and lanza22
+                and hud22.get("estado") == "reconectar" and flag22 is True and flag_tras22 is False
+                and "Reconectar" in str(r1_22.get("mensaje", ""))
+                and ov.formatear_chip_gdocs({"conectado": True, "estado": "reconectar"})[1] == "warn"
+            )
+            det22 = (r1_22.get("estado"), r2_22.get("estado"), n1_22, n2_22, n3_22, lanza22,
+                     hud22.get("estado"), flag22, flag_tras22)
+    except Exception as e22:
+        ok_ph22 = False
+        det22 = repr(e22)[:180]
+    res(ok_ph22, "PH22",
+        "Token revocado/caducado (invalid_grant): estado «reconectar», 1 sola llamada HTTP y luego ninguna; "
+        "reconectar limpia la marca", det22)
+
+    # ---------------- PH23: alcance mínimo drive.file y «Abrir por enlace» (F0.3) ----------------
+    try:
+        url23 = gd.construir_url_autorizacion("cid", "http://127.0.0.1:1/cb", "st", "chal")
+        ids23 = {
+            "https://docs.google.com/document/d/1AbC_d-9xyz/edit?usp=sharing": "1AbC_d-9xyz",
+            "https://docs.google.com/document/u/0/d/1AbC_d-9xyz/edit": "1AbC_d-9xyz",
+            "  1AbC_d-9xyzLONGIDxxxxxxxxxxxx  ": "1AbC_d-9xyzLONGIDxxxxxxxxxxxx",
+            "https://example.com/otra/cosa": "",
+            "hola mundo": "",
+            "": "",
+        }
+        mal23 = {k: gd.extraer_id_google_doc(k) for k, v in ids23.items() if gd.extraer_id_google_doc(k) != v}
+        ok_ph23 = (
+            "https://www.googleapis.com/auth/drive.file" in gd.SCOPES_DEFECTO
+            and "https://www.googleapis.com/auth/drive" not in gd.SCOPES_DEFECTO
+            and not any("auth/documents" in s for s in gd.SCOPES_DEFECTO)
+            and "drive.file" in url23
+            and not mal23
+            and not hasattr(gd.GoogleDocsSyncUI, "_cargar_lista_docs")
+            and hasattr(gd.GoogleDocsSyncUI, "_abrir_por_enlace")
+            and "permiso limitado" in gd.mensaje_error_amigable(RuntimeError("HTTP 404: File not found: x"))
+        )
+        det23 = (gd.SCOPES_DEFECTO, mal23)
+    except Exception as e23:
+        ok_ph23 = False
+        det23 = repr(e23)[:180]
+    res(ok_ph23, "PH23",
+        "Permisos mínimos: solo drive.file (sin drive ni documents), gestor sin lista y «Abrir por enlace» con ID extraído",
+        det23)
+
+    # ---------------- PH24: bajada destructiva en segundo plano queda «pendiente» (F0.5) ----------------
+    try:
+        cl24 = [
+            (("C:\\Libros\\Cap 1.odt", "poller"), "pendiente"),
+            (("C:\\Libros\\Cap 1.odt", "autosave"), "pendiente"),
+            (("C:\\Libros\\Cap 1.odt", "manual"), "confirmar"),
+            (("C:\\Libros\\Cap 1.docx", "poller"), "pendiente"),
+            (("C:\\Libros\\Cap 1.docx", "manual"), "confirmar"),
+            (("untitled:sin título 1", "poller"), "aplicar"),
+            (("untitled:sin título 1", "manual"), "aplicar"),
+        ]
+        mal24 = [(a, gd.clasificar_bajada(*a)) for a, esp in cl24 if gd.clasificar_bajada(*a) != esp]
+        with tempfile.TemporaryDirectory(prefix="ph24-") as tmp24:
+            gd.guardar_client_config(json.dumps({"installed": {
+                "client_id": "c", "client_secret": "s",
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token"}}), base_dir=tmp24)
+            gd.guardar_token({"access_token": "ok", "refresh_token": "r", "expires_at": 9e12}, base_dir=tmp24)
+            llam24 = []
+
+            def _mock24(method, url, headers=None, body=None, timeout=25):
+                llam24.append(url)
+                if "/export" in url:
+                    return (200, {}, b"DOCX_REMOTO")
+                return (200, {}, json.dumps({"id": "g24", "name": "Cap", "modifiedTime": "t1",
+                                             "webViewLink": "u", "trashed": False}).encode("utf-8"))
+
+            loc24 = os.path.join(tmp24, "Cap.odt")
+            gd.guardar_vinculo(loc24, {"local_path": loc24, "doc_id": "g24", "doc_title": "Cap", "auto_sync": True,
+                                       "last_remote_mtime": "t0", "last_local_sha256": "s0",
+                                       "last_status": "sincronizado"}, base_dir=tmp24)
+            rp24 = gd.sincronizar_documento_datos(loc24, "Cap", b"D", local_content_sha256="s0",
+                                                  bajada_permitida=False, base_dir=tmp24, _http_fn=_mock24)
+            vin24 = gd.obtener_vinculo(loc24, base_dir=tmp24)
+            exporto24 = any("/export" in u for u in llam24)
+            ra24 = gd.sincronizar_documento_datos(loc24, "Cap", b"D", local_content_sha256="s0",
+                                                  base_dir=tmp24, _http_fn=_mock24)
+            pend_hud24 = gd.resumen_estado_para_hud(loc24, base_dir=tmp24)
+            gd.marcar_bajada_pendiente(loc24, base_dir=tmp24)
+            vin_m24 = gd.obtener_vinculo(loc24, base_dir=tmp24)
+        ok_ph24 = (
+            not mal24
+            and rp24.get("estado") == "pendiente" and rp24.get("ok") is True and "remote_bytes" not in rp24
+            and not exporto24 and vin24.get("last_status") == "pendiente" and vin24.get("last_remote_mtime") == "t0"
+            and ra24.get("estado") == "pull" and ra24.get("remote_bytes") == b"DOCX_REMOTO"
+            and vin_m24.get("last_status") == "pendiente" and vin_m24.get("last_remote_mtime") == "t0"
+            and pend_hud24.get("estado") == "pendiente"
+            and ov.formatear_chip_gdocs({"conectado": True, "vinculado": True, "estado": "pendiente"}) == ("☁ ↓", "warn")
+        )
+        det24 = (mal24, rp24.get("estado"), exporto24, (vin24 or {}).get("last_status"), ra24.get("estado"))
+    except Exception as e24:
+        ok_ph24 = False
+        det24 = repr(e24)[:180]
+    res(ok_ph24, "PH24",
+        "Bajada que sobrescribe .odt/.docx: en segundo plano queda «pendiente» sin descargar; manual pide confirmación",
+        det24)
+
     print("Resumen powerhouse: %d FAIL" % fallos)
     return fallos
 

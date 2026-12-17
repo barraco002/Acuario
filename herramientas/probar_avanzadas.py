@@ -1901,6 +1901,67 @@ def main():
                     pass
         res(ok58, "A58", "El progreso diario sobrevive al cierre y reapertura del documento sin contar texto previo", det58)
 
+        # ---------------- A59: hash de sincronización Google Docs completo (F0.1) ----------------
+        # Usa la función real del motor del repo (no exportada a Basic): cada edición
+        # debe cambiar el hash; recalcular sin cambios y deshacer un formato deben
+        # dejarlo igual (porciones partidas con los mismos atributos no cuentan).
+        sys.path.insert(0, os.path.join(PROYECTO, "mejoras"))
+        import motor_escritura as _me59
+        doc59 = lo.abrir_oculto(ctx, "private:factory/swriter")
+        det59 = []
+        ok59 = False
+        try:
+            txt59 = doc59.Text
+            txt59.setString("Párrafo con nota al pie y texto de prueba.")
+            fn59 = doc59.createInstance("com.sun.star.text.Footnote")
+            txt59.insertTextContent(txt59.getEnd(), fn59, False)
+            fn59.setString("Nota original.")
+            p59 = txt59.createEnumeration().nextElement()
+
+            def _rango59(a, b):
+                c = txt59.createTextCursorByRange(p59.getStart())
+                c.goRight(a, False)
+                c.goRight(b - a, True)
+                return c
+
+            def _h59():
+                return _me59._sha256_contenido_doc(doc59)
+
+            previo = _h59()
+            det59.append(("estable", _h59() == previo))
+            pasos59 = [
+                ("nota_al_pie", lambda: fn59.setString("Nota CAMBIADA.")),
+                ("alineacion", lambda: setattr(p59, "ParaAdjust", 3)),
+                ("estilo_parrafo", lambda: setattr(p59, "ParaStyleName", "Quotations")),
+                ("subrayado", lambda: setattr(_rango59(0, 8), "CharUnderline", 1)),
+                ("tachado", lambda: setattr(_rango59(9, 12), "CharStrikeout", 1)),
+                ("negrita", lambda: setattr(_rango59(13, 17), "CharWeight", 150.0)),
+                ("cursiva", lambda: setattr(_rango59(18, 20), "CharPosture",
+                                            uno.Enum("com.sun.star.awt.FontSlant", "ITALIC"))),
+                ("enlace", lambda: setattr(_rango59(21, 26), "HyperLinkURL", "https://example.com")),
+                ("parrafo_vacio", lambda: txt59.insertControlCharacter(txt59.getEnd(), 0, False)),
+                ("texto", lambda: txt59.insertString(txt59.getEnd(), "más", False)),
+            ]
+            for nombre59, accion59 in pasos59:
+                accion59()
+                nuevo = _h59()
+                det59.append((nombre59, nuevo != previo))
+                previo = nuevo
+            # Negrita y vuelta atrás: las porciones partidas con iguales atributos no cambian el hash.
+            r59 = _rango59(2, 6)
+            r59.CharWeight = 150.0
+            r59.CharWeight = 100.0
+            det59.append(("porciones_canonicas", _h59() == previo))
+            ok59 = all(v for _n, v in det59)
+        except Exception as e59:
+            det59.append(("excepcion", repr(e59)[:160]))
+        finally:
+            doc59.close(True)
+        res(ok59, "A59",
+            "Hash de sync Google Docs: nota al pie, alineación, estilo, subrayado/tachado, negrita/cursiva/enlace, "
+            "párrafo vacío y texto lo cambian; estable y canónico ante porciones partidas",
+            [d for d in det59 if d[1] is not True])
+
     print("Resumen avanzadas: %d FAIL" % fallos)
     return fallos
 

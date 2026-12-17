@@ -45,10 +45,22 @@ MIME_GDOC = "application/vnd.google-apps.document"
 MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 MIME_ODT = "application/vnd.oasis.opendocument.text"
 
+# F0.3: alcance mínimo. drive.file ("Recommended / Non-sensitive" en la tabla oficial de
+# alcances) solo da acceso a los Google Docs creados o abiertos por Aquarius; con él la
+# app puede publicarse «In production» sin verificación de alcances restringidos.
 SCOPES_DEFECTO = (
-    "https://www.googleapis.com/auth/drive",
+    "https://www.googleapis.com/auth/drive.file",
     "https://www.googleapis.com/auth/userinfo.email",
 )
+
+MENSAJE_RECONECTAR = (
+    "Google ya no acepta el acceso guardado (revocado o caducado). "
+    "Abre Google Docs Sync y pulsa «Reconectar»."
+)
+
+
+class ReconexionRequerida(RuntimeError):
+    """El refresh token fue rechazado (invalid_grant): hace falta volver a autorizar."""
 
 
 def dir_gdocs(base_dir=None):
@@ -123,6 +135,42 @@ def _construir_multipart_related(metadata, media_bytes, media_mime=MIME_DOCX):
         ("\r\n--" + boundary + "--\r\n").encode("ascii"),
     ]
     return b"".join(partes), "multipart/related; boundary=" + boundary
+
+
+def _codigo_error_oauth(raw):
+    """Código `error` de una respuesta OAuth (p. ej. 'invalid_grant'); '' si no aplica."""
+    try:
+        obj = json.loads((raw or b"").decode("utf-8", "replace"))
+    except Exception:
+        return ""
+    if not isinstance(obj, dict):
+        return ""
+    err = obj.get("error")
+    return err if isinstance(err, str) else ""
+
+
+def mensaje_error_amigable(exc):
+    """Texto en español llano para mostrar en el HUD o el gestor."""
+    if isinstance(exc, ReconexionRequerida):
+        return MENSAJE_RECONECTAR
+    txt = str(exc or "")
+    if txt.startswith("HTTP 404"):
+        return ("Ese Google Doc no está disponible para Aquarius: con el permiso limitado "
+                "(drive.file) solo puedo abrir documentos creados o abiertos desde Aquarius.")
+    return txt
+
+
+def extraer_id_google_doc(texto):
+    """ID de un Google Doc a partir de su enlace (…/document/d/<ID>/…) o del ID suelto."""
+    s = str(texto or "").strip()
+    if not s:
+        return ""
+    m = re.search(r"/document/(?:u/\d+/)?d/([A-Za-z0-9_-]{10,})", s)
+    if m:
+        return m.group(1)
+    if re.fullmatch(r"[A-Za-z0-9_-]{25,}", s):
+        return s
+    return ""
 
 
 def _extraer_error_api(status, raw):
@@ -228,6 +276,11 @@ def cargar_token(base_dir=None):
     return data if isinstance(data, dict) and (data.get("access_token") or data.get("refresh_token")) else None
 
 
+def requiere_reconexion(base_dir=None):
+    """True si Google rechazó el refresh token guardado (hay que pulsar «Reconectar»)."""
+    return bool((cargar_token(base_dir) or {}).get("requiere_reconexion"))
+
+
 def guardar_token(token_dict, base_dir=None):
     ruta = os.path.join(dir_gdocs(base_dir), "token.json")
     _atomico_escribir_json(ruta, token_dict)
@@ -319,6 +372,8 @@ def refrescar_token_oauth(token_actual, client_cfg, _http_fn=None):
         body=body,
     )
     if status < 200 or status >= 300:
+        if status in (400, 401) and _codigo_error_oauth(raw) == "invalid_grant":
+            raise ReconexionRequerida(MENSAJE_RECONECTAR)
         raise RuntimeError(_extraer_error_api(status, raw))
     tok = json.loads(raw.decode("utf-8"))
     nuevo = dict(token_actual)
@@ -352,9 +407,19 @@ def asegurar_token_valido(base_dir=None, _http_fn=None):
     tok = cargar_token(base_dir)
     if not tok:
         raise RuntimeError("No hay cuenta de Google conectada.")
+    if tok.get("requiere_reconexion"):
+        # Sin red: un token ya rechazado no se vuelve a intentar (evita el bucle de HTTP 400).
+        raise ReconexionRequerida(MENSAJE_RECONECTAR)
     if tok.get("access_token") and float(tok.get("expires_at") or 0) > (time.time() + 60):
         return tok
-    nuevo = refrescar_token_oauth(tok, cfg, _http_fn=_http_fn)
+    try:
+        nuevo = refrescar_token_oauth(tok, cfg, _http_fn=_http_fn)
+    except ReconexionRequerida:
+        marcado = dict(tok)
+        marcado["requiere_reconexion"] = True
+        marcado["access_token"] = ""
+        guardar_token(marcado, base_dir=base_dir)
+        raise
     if not nuevo.get("email"):
         em = obtener_email_usuario(nuevo["access_token"], _http_fn=_http_fn)
         if em:
@@ -450,29 +515,6 @@ def conectar_oauth_navegador(base_dir=None, timeout=180, scopes=SCOPES_DEFECTO,
 
 
 # ------------------------------------------------------------------ Google Drive v3 API
-
-def listar_google_docs(query="", limit=30, base_dir=None, _http_fn=None):
-    http_fn = _http_fn or _http_urllib
-    tok = asegurar_token_valido(base_dir=base_dir, _http_fn=http_fn)
-    q_parts = [f"mimeType='{MIME_GDOC}'", "trashed=false"]
-    q_clean = re.sub(r"['\\]", "", str(query or "").strip())
-    if q_clean:
-        q_parts.append(f"name contains '{q_clean}'")
-    params = {
-        "q": " and ".join(q_parts),
-        "orderBy": "modifiedTime desc",
-        "pageSize": str(max(1, min(100, int(limit)))),
-        "fields": "files(id,name,modifiedTime,webViewLink)",
-    }
-    url = DRIVE_FILES_URI + "?" + urllib.parse.urlencode(params)
-    status, _hdrs, raw = http_fn(
-        "GET", url, headers={"Authorization": "Bearer " + tok["access_token"]}
-    )
-    if status < 200 or status >= 300:
-        raise RuntimeError(_extraer_error_api(status, raw))
-    data = json.loads(raw.decode("utf-8"))
-    return list(data.get("files") or [])
-
 
 def obtener_metadatos_doc(doc_id, base_dir=None, _http_fn=None):
     http_fn = _http_fn or _http_urllib
@@ -683,6 +725,39 @@ def decidir_accion_sync(link_entry, local_sha256, remote_mtime, forzar_direccion
     return "conflict"
 
 
+def clasificar_bajada(clave_local, motivo):
+    """Cómo aplicar una bajada desde Google Docs (F0.5).
+
+    - 'aplicar': documento sin guardar; la bajada abre una ventana nueva y no pisa nada.
+    - 'confirmar': archivo en disco y el usuario la pidió (sincronizar ahora / resolver):
+      se pregunta antes de reemplazar el archivo.
+    - 'pendiente': archivo en disco y la detectó el sondeo o el guardado automático:
+      no se descarga ni se toca nada; queda a la espera de que el usuario la dispare.
+    """
+    clave = str(clave_local or "").strip()
+    if not clave or clave.lower().startswith("untitled:"):
+        return "aplicar"
+    return "confirmar" if str(motivo or "") == "manual" else "pendiente"
+
+
+def marcar_bajada_pendiente(clave_local, base_dir=None):
+    """Deja el vínculo en «pendiente» sin avanzar la marca remota (se volverá a ofrecer)."""
+    link = obtener_vinculo(clave_local, base_dir=base_dir)
+    if not link:
+        return None
+    link["last_status"] = "pendiente"
+    link["last_error"] = ""
+    return guardar_vinculo(clave_local, link, base_dir=base_dir)
+
+
+def _resultado_reconectar(clave_local, link, doc_id, base_dir):
+    link["last_status"] = "reconectar"
+    link["last_error"] = MENSAJE_RECONECTAR
+    guardar_vinculo(clave_local, link, base_dir=base_dir)
+    return {"ok": False, "estado": "reconectar", "mensaje": MENSAJE_RECONECTAR,
+            "doc_id": doc_id, "link": link}
+
+
 def sincronizar_documento_datos(
     clave_local,
     titulo,
@@ -691,12 +766,16 @@ def sincronizar_documento_datos(
     forzar_direccion="",
     base_dir=None,
     _http_fn=None,
+    bajada_permitida=True,
 ):
     """Ejecuta la máquina de estados de sincronización para un documento ya vinculado.
 
     Devuelve dict con keys:
-      ok, estado ('sincronizado'|'sin_cambios'|'pull'|'conflicto'|'sin_vincular'|'error'),
-      mensaje, doc_id, doc_url, remote_bytes (si estado=='pull'), remote_mtime, link.
+      ok, estado ('sincronizado'|'sin_cambios'|'pull'|'pendiente'|'conflicto'|'reconectar'|
+      'sin_vincular'|'error'), mensaje, doc_id, doc_url, remote_bytes (si estado=='pull'),
+      remote_mtime, link.
+
+    Con `bajada_permitida=False` una bajada no se descarga: el vínculo queda «pendiente».
     """
     link = obtener_vinculo(clave_local, base_dir=base_dir)
     if not link or not link.get("doc_id"):
@@ -707,6 +786,8 @@ def sincronizar_documento_datos(
 
     try:
         meta = obtener_metadatos_doc(doc_id, base_dir=base_dir, _http_fn=_http_fn)
+    except ReconexionRequerida:
+        return _resultado_reconectar(clave_local, link, doc_id, base_dir)
     except Exception as e:
         link["last_status"] = "error"
         link["last_error"] = str(e)
@@ -775,6 +856,8 @@ def sincronizar_documento_datos(
                 "remote_mtime": link["last_remote_mtime"],
                 "link": link,
             }
+        except ReconexionRequerida:
+            return _resultado_reconectar(clave_local, link, doc_id, base_dir)
         except Exception as e:
             link["last_status"] = "error"
             link["last_error"] = str(e)
@@ -782,6 +865,22 @@ def sincronizar_documento_datos(
             return {"ok": False, "estado": "error", "mensaje": str(e), "doc_id": doc_id, "link": link}
 
     # accion == "pull"
+    if not bajada_permitida:
+        # F0.5: el sondeo/guardado automático no reemplaza un archivo en disco por su cuenta.
+        # Se avisa sin descargar y sin avanzar last_remote_mtime, para volver a ofrecerla.
+        link["last_status"] = "pendiente"
+        link["last_error"] = ""
+        guardar_vinculo(clave_local, link, base_dir=base_dir)
+        return {
+            "ok": True,
+            "estado": "pendiente",
+            "mensaje": "Hay cambios en Google Docs. Pulsa «Sincronizar ahora» para revisarlos y aplicarlos.",
+            "doc_id": doc_id,
+            "doc_title": meta.get("name") or link.get("doc_title", ""),
+            "doc_url": meta.get("webViewLink") or link.get("doc_url", ""),
+            "remote_mtime": remote_mtime,
+            "link": link,
+        }
     try:
         raw_doc = descargar_google_doc_como(doc_id, formato="docx", base_dir=base_dir, _http_fn=_http_fn)
         return {
@@ -795,6 +894,8 @@ def sincronizar_documento_datos(
             "remote_bytes": raw_doc,
             "link": link,
         }
+    except ReconexionRequerida:
+        return _resultado_reconectar(clave_local, link, doc_id, base_dir)
     except Exception as e:
         link["last_status"] = "error"
         link["last_error"] = str(e)
@@ -809,9 +910,15 @@ def resumen_estado_para_hud(clave_local, base_dir=None):
     links_data = cargar_links(base_dir)
     vin = obtener_vinculo(clave_local, base_dir=base_dir) if clave_local else None
     settings = links_data.get("settings") or {}
+    reconectar = bool((tok or {}).get("requiere_reconexion"))
+    estado = (vin or {}).get("last_status", "sin_vincular" if not vin else "vinculado")
+    error = (vin or {}).get("last_error", "")
+    if reconectar:
+        estado, error = "reconectar", MENSAJE_RECONECTAR
     return {
         "configurado": bool(cfg),
         "conectado": bool(tok),
+        "reconectar": reconectar,
         "email": (tok or {}).get("email", ""),
         "vinculado": bool(vin and vin.get("doc_id")),
         "doc_id": (vin or {}).get("doc_id", ""),
@@ -820,8 +927,8 @@ def resumen_estado_para_hud(clave_local, base_dir=None):
         "auto_sync": bool((vin or {}).get("auto_sync", settings.get("auto_sync_on_save", True))),
         "auto_sync_on_save": bool(settings.get("auto_sync_on_save", True)),
         "last_sync_iso": (vin or {}).get("last_sync_iso", ""),
-        "estado": (vin or {}).get("last_status", "sin_vincular" if not vin else "vinculado"),
-        "error": (vin or {}).get("last_error", ""),
+        "estado": estado,
+        "error": error,
     }
 
 
@@ -922,8 +1029,6 @@ class GoogleDocsSyncUI:
         self.modo = modo
         self.oscuro = bool(oscuro)
         self._http_fn = _http_fn
-        self.docs_remotos = []
-        self.seleccion_id = None
 
         if self.oscuro:
             self.c = {
@@ -947,8 +1052,6 @@ class GoogleDocsSyncUI:
         except Exception:
             pass
         self._programar_poll_resp()
-        if self.modo == "gestor" and cargar_token(self.base_dir):
-            self.root.after(120, self._cargar_lista_docs)
 
     def _btn(self, parent, texto, cmd, fg=None, font_size=9, padx=10, pady=4):
         c = self.c
@@ -1069,16 +1172,14 @@ class GoogleDocsSyncUI:
         self._terminar_operacion(op_id, mensaje=mensaje, refrescar=True)
         if accion == "resolver" and ok:
             self._al_cerrar()
-        elif ok and accion in ("crear", "vincular") and self.modo == "gestor":
-            self._cargar_lista_docs()
 
     def _construir(self):
         tk = self.tk
         c = self.c
         self.root.title("Aquarius — Sincronización automática con Google Docs")
         self.root.configure(bg=c["bg"])
-        self.root.geometry("768x632" if self.modo == "gestor" else "540x320")
-        self.root.minsize(640 if self.modo == "gestor" else 480, 520 if self.modo == "gestor" else 260)
+        self.root.geometry("768x470" if self.modo == "gestor" else "540x320")
+        self.root.minsize(640 if self.modo == "gestor" else 480, 430 if self.modo == "gestor" else 260)
 
         marco = tk.Frame(self.root, bg=c["bg"], highlightbackground=c["borde"], highlightthickness=1)
         marco.pack(fill="both", expand=True, padx=8, pady=8)
@@ -1146,42 +1247,28 @@ class GoogleDocsSyncUI:
         self._btn(f_db, "Abrir en navegador", self._abrir_web).pack(side="left", padx=(0, 6))
         self._btn(f_db, "Desvincular", self._desvincular, fg=c["muted"]).pack(side="right")
 
-        # Panel 3: Biblioteca de Google Docs
+        # Panel 3: Abrir un Google Doc por enlace (con drive.file no hay lista de todo tu Drive)
         p_lib = tk.Frame(marco, bg=c["panel"], highlightbackground=c["borde"], highlightthickness=1, padx=12, pady=10)
-        p_lib.pack(fill="both", expand=True, padx=6, pady=4)
-        f_top = tk.Frame(p_lib, bg=c["panel"])
-        f_top.pack(fill="x")
-        tk.Label(f_top, text="3. TUS GOOGLE DOCS (VINCULAR O ABRIR EN WRITER)", bg=c["panel"], fg=c["muted"],
-                 font=("Segoe UI", 8, "bold"), anchor="w").pack(side="left")
-        self._btn(f_top, "Actualizar lista", self._cargar_lista_docs, font_size=8, padx=8, pady=2).pack(side="right")
-
+        p_lib.pack(fill="x", padx=6, pady=4)
+        tk.Label(p_lib, text="3. ABRIR UN GOOGLE DOC POR ENLACE", bg=c["panel"], fg=c["muted"],
+                 font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
+        tk.Label(p_lib, text="Pega el enlace de un Google Doc creado con Aquarius para abrirlo en Writer "
+                             "ya vinculado. Por seguridad, Aquarius no ve el resto de tu Google Drive.",
+                 bg=c["panel"], fg=c["fg"], font=("Segoe UI", 9), anchor="w", justify="left",
+                 wraplength=680).pack(fill="x", pady=(4, 6))
         f_bus = tk.Frame(p_lib, bg=c["panel"])
-        f_bus.pack(fill="x", pady=(6, 6))
-        self.var_filtro = tk.StringVar()
-        ent = tk.Entry(f_bus, textvariable=self.var_filtro, bg="#121519" if self.oscuro else "#FFFFFF",
+        f_bus.pack(fill="x")
+        self.var_enlace = tk.StringVar()
+        ent = tk.Entry(f_bus, textvariable=self.var_enlace, bg="#121519" if self.oscuro else "#FFFFFF",
                        fg=c["fg"], insertbackground=c["fg"], relief="flat",
                        highlightbackground=c["borde"], highlightthickness=1, font=("Segoe UI", 9))
         ent.pack(side="left", fill="x", expand=True, ipady=3)
-        ent.bind("<Return>", lambda _e: self._cargar_lista_docs())
-        self._btn(f_bus, "Buscar", self._cargar_lista_docs, font_size=8, padx=10, pady=3).pack(side="left", padx=(6, 0))
-
-        self.listbox = tk.Listbox(
-            p_lib, bg="#121519" if self.oscuro else "#FFFFFF", fg=c["fg"],
-            selectbackground=c["accent"], selectforeground="#FFFFFF",
-            relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-            font=("Segoe UI", 9), activestyle="none",
-        )
-        self.listbox.pack(fill="both", expand=True, pady=(0, 6))
-        self.listbox.bind("<Double-Button-1>", lambda _e: self._abrir_seleccionado_en_writer())
-
-        f_lb = tk.Frame(p_lib, bg=c["panel"])
-        f_lb.pack(fill="x")
-        self._btn(f_lb, "Vincular este Google Doc al documento actual", self._vincular_seleccionado).pack(side="left", padx=(0, 6))
-        self.btn_descargar = tk.Button(f_lb, text="Descargar y abrir en Writer", bg=c["accent"], fg="#FFFFFF",
-                                       relief="flat", padx=12, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
-                                       command=self._abrir_seleccionado_en_writer)
-        self.btn_descargar.pack(side="left")
-        self._botones_mutables.append(self.btn_descargar)
+        ent.bind("<Return>", lambda _e: self._abrir_por_enlace())
+        self.btn_abrir_enlace = tk.Button(f_bus, text="Abrir en Writer", bg=c["accent"], fg="#FFFFFF",
+                                          relief="flat", padx=12, pady=4, cursor="hand2",
+                                          font=("Segoe UI", 9, "bold"), command=self._abrir_por_enlace)
+        self.btn_abrir_enlace.pack(side="left", padx=(6, 0))
+        self._botones_mutables.append(self.btn_abrir_enlace)
 
         self.lbl_pie = tk.Label(marco, text="Listo.", bg=c["bg"], fg=c["muted"], font=("Segoe UI", 8), anchor="w")
         self.lbl_pie.pack(fill="x", padx=8, pady=(0, 4))
@@ -1238,7 +1325,15 @@ class GoogleDocsSyncUI:
         if not self._ventana_viva():
             return
         est = resumen_estado_para_hud(self.doc_key, self.base_dir)
-        if est["conectado"]:
+        if hasattr(self, "btn_conectar"):
+            self.btn_conectar.configure(text="Reconectar" if est.get("reconectar") else "Conectar cuenta")
+        if est.get("reconectar"):
+            self.lbl_cuenta.configure(text="⚠ Reconectar", fg=self.c["warn"], bg=self.c["warn_soft"])
+            if hasattr(self, "lbl_auth_info"):
+                self.lbl_auth_info.configure(
+                    text="Google ya no acepta el acceso guardado (revocado o caducado). "
+                         "Pulsa «Reconectar» para autorizar de nuevo; la sincronización está en pausa.")
+        elif est["conectado"]:
             em = est["email"] or "Cuenta conectada"
             self.lbl_cuenta.configure(text=f"● {em}", fg=self.c["ok"], bg=self.c["ok_soft"])
             if hasattr(self, "lbl_auth_info"):
@@ -1271,9 +1366,13 @@ class GoogleDocsSyncUI:
             "Pasos (una sola vez, gratis con tu cuenta Google):\n\n"
             "1. Abre Google Cloud Console y crea un proyecto.\n"
             "2. En 'APIs y servicios > Biblioteca', habilita 'Google Drive API'.\n"
-            "3. En 'Pantalla de consentimiento OAuth' agrega tu correo como Usuario de prueba.\n"
+            "3. En 'Pantalla de consentimiento OAuth': tipo de usuario 'Externo' y pulsa "
+            "'Publicar app' para dejarla 'En producción' (si queda 'En prueba', Google corta "
+            "el acceso cada 7 días). Aquarius solo pide el permiso limitado 'drive.file'.\n"
             "4. En 'Credenciales > Crear credenciales > ID de cliente OAuth', elige 'App de escritorio', "
-            "descarga el JSON e impórtalo con «Importar client_secret.json…».\n\n"
+            "descarga el JSON e impórtalo con «Importar JSON…».\n"
+            "5. Al conectar, Google avisará de que la app no está verificada: es tu propia app; "
+            "pulsa 'Configuración avanzada' > 'Ir a … (no seguro)' para continuar.\n\n"
             "¿Abrir Google Cloud Console en el navegador ahora?",
             parent=self.root,
         )
@@ -1364,7 +1463,6 @@ class GoogleDocsSyncUI:
         if ok:
             self.lbl_pie.configure(text=f"Conectado con Google: {info}")
             _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_refrescar_estado"})
-            self._cargar_lista_docs()
         else:
             self.lbl_pie.configure(text="Error de conexión: " + info)
             self.messagebox.showerror("Error OAuth", info, parent=self.root)
@@ -1375,9 +1473,6 @@ class GoogleDocsSyncUI:
             return
         desconectar_cuenta(self.base_dir)
         self._refrescar_estado()
-        self.docs_remotos = []
-        if hasattr(self, "listbox"):
-            self.listbox.delete(0, "end")
         _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_refrescar_estado"})
         self.lbl_pie.configure(text="Cuenta de Google desconectada.")
 
@@ -1427,86 +1522,22 @@ class GoogleDocsSyncUI:
             _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_refrescar_estado"})
             self.lbl_pie.configure(text="Vínculo eliminado (el archivo en Google Docs no se borra).")
 
-    def _cargar_lista_docs(self):
-        if self._tracker.activa:
-            if hasattr(self, "lbl_pie"):
-                self.lbl_pie.configure(text="Ya hay una operación de Google Docs en curso; espera a que termine.")
-            return
-        if not cargar_token(self.base_dir):
-            if hasattr(self, "lbl_pie"):
-                self.lbl_pie.configure(text="Conecta tu cuenta de Google para listar tus documentos.")
-            return
-        q = self.var_filtro.get().strip() if hasattr(self, "var_filtro") else ""
-        op_id = self._iniciar_operacion("listar", "Cargando lista de Google Docs…")
-        if op_id is None:
-            return
-
-        def _hilo():
-            try:
-                files = listar_google_docs(query=q, limit=30, base_dir=self.base_dir, _http_fn=self._http_fn)
-                self._despachar_ui(lambda fs=files: self._poblar_lista(fs, None, op_id))
-            except Exception as exc:
-                self._despachar_ui(lambda m=str(exc): self._poblar_lista([], m, op_id))
-
-        threading.Thread(target=_hilo, daemon=True).start()
-
-    def _poblar_lista(self, files, err, op_id=None):
-        if not self._ventana_viva():
-            return
-        if err:
-            self._terminar_operacion(op_id, mensaje="No pude listar Google Docs: " + err)
-            return
-        self.docs_remotos = files
-        if hasattr(self, "listbox"):
-            self.listbox.delete(0, "end")
-            for f in files:
-                mt = str(f.get("modifiedTime") or "")[:16].replace("T", " ")
-                self.listbox.insert("end", f"{f.get('name', 'Sin título')}   ({mt})")
-        self._terminar_operacion(op_id, mensaje=f"{len(files)} documento(s) de Google Docs cargados.")
-
-    def _doc_seleccionado(self):
-        sel = self.listbox.curselection()
-        if not sel:
-            return None
-        idx = int(sel[0])
-        if 0 <= idx < len(self.docs_remotos):
-            return self.docs_remotos[idx]
-        return None
-
-    def _vincular_seleccionado(self):
-        f = self._doc_seleccionado()
-        if not f:
-            self.messagebox.showinfo("Selecciona un documento", "Elige un Google Doc de la lista primero.", parent=self.root)
+    def _abrir_por_enlace(self):
+        doc_id = extraer_id_google_doc(self.var_enlace.get() if hasattr(self, "var_enlace") else "")
+        if not doc_id:
+            self.lbl_pie.configure(text="Pega un enlace de Google Docs válido (…/document/d/…/edit).")
             return
         if not self.ruta_cmd:
-            self.lbl_pie.configure(text="Sin puente con Writer: abre este gestor desde Writer para vincular.")
+            self.lbl_pie.configure(text="Sin puente con Writer: abre este gestor desde Writer para abrir el documento.")
             return
-        op_id = self._iniciar_operacion("vincular", f"Vinculando con «{f.get('name', '')}» y sincronizando…")
-        if op_id is None:
-            return
-        self._enviar_cmd_op(op_id, {
-            "accion": "gdocs_vincular_existente",
-            "doc_id": f["id"],
-            "doc_title": f.get("name", ""),
-            "doc_url": f.get("webViewLink", ""),
-        })
-
-    def _abrir_seleccionado_en_writer(self):
-        f = self._doc_seleccionado()
-        if not f:
-            self.messagebox.showinfo("Selecciona un documento", "Elige un Google Doc de la lista primero.", parent=self.root)
-            return
-        if not self.ruta_cmd:
-            self.lbl_pie.configure(text="Sin puente con Writer: abre este gestor desde Writer para descargar el documento.")
-            return
-        op_id = self._iniciar_operacion("abrir", f"Descargando y abriendo «{f.get('name', '')}» en Writer…")
+        op_id = self._iniciar_operacion("abrir", "Descargando y abriendo el Google Doc en Writer…")
         if op_id is None:
             return
         self._enviar_cmd_op(op_id, {
             "accion": "gdocs_abrir_en_writer",
-            "doc_id": f["id"],
-            "doc_title": f.get("name", ""),
-            "doc_url": f.get("webViewLink", ""),
+            "doc_id": doc_id,
+            "doc_title": "",
+            "doc_url": f"https://docs.google.com/document/d/{doc_id}/edit",
         })
 
 

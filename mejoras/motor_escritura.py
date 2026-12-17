@@ -5265,10 +5265,97 @@ def _clave_doc_gdocs(doc):
     return nueva
 
 
-def _sha256_contenido_doc(doc):
+def _attrs_run_sync(tr):
+    """Atributos de una porción que sí viajan a Google Docs (colores del tema no)."""
+    post = getattr(tr, "CharPosture", None)
+    post_val = str(getattr(post, "value", post) or "")
+    return (
+        float(getattr(tr, "CharWeight", 100.0) or 100.0) >= 150.0,
+        post_val in ("ITALIC", "OBLIQUE"),
+        int(getattr(tr, "CharUnderline", 0) or 0) != 0,
+        int(getattr(tr, "CharStrikeout", 0) or 0) != 0,
+        str(getattr(tr, "HyperLinkURL", "") or ""),
+    )
+
+
+def _alineacion_sync(p):
+    v = getattr(p, "ParaAdjust", 0)
     try:
-        bloques = _extraer_bloques_doc(doc)
-        crudo = json.dumps(bloques, ensure_ascii=False, sort_keys=True).encode("utf-8")
+        return int(v or 0)
+    except Exception:
+        return str(getattr(v, "value", v) or "")
+
+
+def _runs_sync_parrafo(p):
+    """Runs canónicos: porciones contiguas con los mismos atributos se fusionan,
+    así que un formato aplicado y deshecho (porciones partidas) no cambia el hash.
+    Las notas al pie/finales entran con su texto y formato completos."""
+    runs = []
+    sub = p.createEnumeration()
+    while sub.hasMoreElements():
+        tr = sub.nextElement()
+        try:
+            tipo = tr.TextPortionType
+        except Exception:
+            continue
+        if tipo == "Text":
+            s = tr.getString()
+            if not s:
+                continue
+            attrs = list(_attrs_run_sync(tr))
+            if runs and "t" in runs[-1] and runs[-1]["f"] == attrs:
+                runs[-1]["t"] += s
+            else:
+                runs.append({"t": s, "f": attrs})
+        elif tipo == "Footnote":
+            fn = getattr(tr, "Footnote", None)
+            if fn is None:
+                continue
+            es_final = False
+            try:
+                es_final = bool(fn.supportsService("com.sun.star.text.Endnote"))
+            except Exception:
+                pass
+            runs.append({"nota": "final" if es_final else "pie", "c": _ir_texto_sync(fn)})
+    return runs
+
+
+def _ir_texto_sync(xtext):
+    """Modelo canónico de un XText para el hash de sincronización: cada párrafo
+    (también los vacíos) con su estilo real y alineación, y las tablas por celda."""
+    bloques = []
+    enum = xtext.createEnumeration()
+    while enum.hasMoreElements():
+        el = enum.nextElement()
+        try:
+            if el.supportsService("com.sun.star.text.TextTable"):
+                celdas = []
+                for nombre in el.getCellNames():
+                    celdas.append([nombre, _ir_texto_sync(el.getCellByName(nombre))])
+                bloques.append({"tabla": celdas})
+                continue
+            if not el.supportsService("com.sun.star.text.Paragraph"):
+                continue
+        except Exception:
+            continue
+        bloques.append({
+            "e": str(getattr(el, "ParaStyleName", "") or ""),
+            "a": _alineacion_sync(el),
+            "r": _runs_sync_parrafo(el),
+        })
+    return bloques
+
+
+def _sha256_contenido_doc(doc):
+    """Hash de contenido para decidir si hay cambios locales que subir a Google Docs.
+
+    Versión 2 (F0.1): además de texto, negrita, cursiva y enlaces, cubre subrayado,
+    tachado, notas al pie/finales, párrafos vacíos, estilo real de párrafo,
+    alineación y tablas. `_extraer_bloques_doc` sigue intacto para AO3/Markdown.
+    """
+    try:
+        ir = {"v": 2, "cuerpo": _ir_texto_sync(doc.Text)}
+        crudo = json.dumps(ir, ensure_ascii=False, sort_keys=True).encode("utf-8")
         import hashlib as _hs
         return _hs.sha256(crudo).hexdigest()
     except Exception:
@@ -5309,6 +5396,27 @@ def _exportar_docx_limpio_bytes(doc):
             _sh.rmtree(tmp_dir, ignore_errors=True)
         except Exception:
             pass
+
+
+def _confirmar_bajada_gdocs(doc):
+    """Pregunta antes de reemplazar el archivo local con la versión de Google Docs.
+    Solo se llama en una sincronización manual (hilo principal); nunca desde el sondeo."""
+    try:
+        ventana = doc.getCurrentController().getFrame().getContainerWindow()
+        tk = _servicio("com.sun.star.awt.Toolkit")
+        tipo = uno.Enum("com.sun.star.awt.MessageBoxType", "QUERYBOX")
+        botones = uno.getConstantByName("com.sun.star.awt.MessageBoxButtons.BUTTONS_OK_CANCEL")
+        caja = tk.createMessageBox(
+            ventana, tipo, botones, "Aquarius · Bajar cambios de Google Docs",
+            "Hay una versión más nueva en Google Docs.\n\n"
+            "Aplicarla reemplaza este archivo. Google Docs no conserva tus estilos propios "
+            "(cambian a estilos de Google) y puede alterar otros formatos.\n\n"
+            "Antes se guarda un respaldo automático del archivo actual.\n\n"
+            "¿Aplicar la versión de Google Docs?")
+        return caja.execute() == uno.getConstantByName("com.sun.star.awt.MessageBoxResults.OK")
+    except Exception:
+        # Sin ventana para preguntar: no se sobrescribe nada; la bajada queda pendiente.
+        return False
 
 
 def _aplicar_pull_en_doc(doc, clave_local, res_pull):
@@ -5482,6 +5590,11 @@ def gdocs_sincronizar_doc(doc=None, forzar_direccion="", motivo="manual"):
         if motivo == "manual":
             gdocs_abrir_gestor(d)
         return "Conecta tu cuenta de Google en el gestor."
+    if gd.requiere_reconexion():
+        # F0.2: sin red ni reintentos hasta que el usuario pulse «Reconectar».
+        if motivo == "manual":
+            gdocs_abrir_gestor(d)
+        return gd.MENSAJE_RECONECTAR
     clave = _clave_doc_gdocs(d)
     vin = gd.obtener_vinculo(clave)
     if not vin or not vin.get("doc_id"):
@@ -5500,19 +5613,34 @@ def gdocs_sincronizar_doc(doc=None, forzar_direccion="", motivo="manual"):
     if esc is not None:
         esc._emitir_seguro()
 
+    # F0.5: el sondeo y el guardado automático nunca reemplazan un archivo en disco;
+    # una bajada manual pregunta antes (salvo que ya se eligió «Google» en el conflicto).
+    modo_bajada = gd.clasificar_bajada(clave, motivo)
+    if modo_bajada == "confirmar" and (forzar_direccion or "").lower() == "pull":
+        modo_bajada = "aplicar"
+
     def _hilo():
         try:
             res = gd.sincronizar_documento_datos(
-                clave, titulo, docx_bytes, local_content_sha256=sha_cont, forzar_direccion=forzar_direccion
+                clave, titulo, docx_bytes, local_content_sha256=sha_cont, forzar_direccion=forzar_direccion,
+                bajada_permitida=(modo_bajada != "pendiente"),
             )
             est = res.get("estado")
             if est == "pull":
                 def _aplicar():
-                    msg = _aplicar_pull_en_doc(d, clave, res)
-                    _emitir_resp_hud({"ok": True, "mensaje": "☁ " + msg})
+                    if modo_bajada == "confirmar" and not _confirmar_bajada_gdocs(d):
+                        gd.marcar_bajada_pendiente(clave)
+                        _emitir_resp_hud({"ok": True, "mensaje": "☁ Bajada en espera: tu archivo no se tocó."})
+                    else:
+                        msg = _aplicar_pull_en_doc(d, clave, res)
+                        _emitir_resp_hud({"ok": True, "mensaje": "☁ " + msg})
                     if _CONTADOR_ESTADO.get("listener"):
                         _CONTADOR_ESTADO["listener"]._emitir_seguro()
                 _despachar_en_principal(_aplicar)
+            elif est == "reconectar":
+                _emitir_resp_hud({"ok": False, "mensaje": "☁ Reconecta tu cuenta de Google"})
+                if motivo == "manual":
+                    _despachar_en_principal(lambda: gdocs_abrir_gestor(d))
             elif est == "conflicto":
                 _emitir_resp_hud({"ok": False, "mensaje": "☁ Conflicto: elige versión"})
                 _despachar_en_principal(lambda: gdocs_abrir_gestor(d, modo="conflicto"))
@@ -5537,14 +5665,21 @@ def gdocs_abrir_en_writer(doc_id, doc_title="", doc_url=""):
         return "Error: falta gdocs_sync.py"
     if not gd.cargar_token():
         return "Error: conecta tu cuenta de Google primero."
+    if gd.requiere_reconexion():
+        return "Error: " + gd.MENSAJE_RECONECTAR
+    try:
+        meta = gd.obtener_metadatos_doc(doc_id)
+        raw_docx = gd.descargar_google_doc_como(doc_id, formato="docx")
+    except Exception as exc:
+        return "Error: " + gd.mensaje_error_amigable(exc)
     links_cfg = gd.cargar_links().get("settings") or {}
     carpeta = links_cfg.get("local_docs_dir") or os.path.join(os.path.expanduser("~"), "Documents", "Google Docs")
     os.makedirs(carpeta, exist_ok=True)
-    nombre = re.sub(r'[\\/:*?"<>|]+', "-", str(doc_title or doc_id)).strip() or doc_id
+    nombre = re.sub(r'[\\/:*?"<>|]+', "-", str(meta.get("name") or doc_title or doc_id)).strip() or doc_id
     destino_odt = os.path.join(carpeta, nombre + ".odt")
-
-    meta = gd.obtener_metadatos_doc(doc_id)
-    raw_docx = gd.descargar_google_doc_como(doc_id, formato="docx")
+    if os.path.isfile(destino_odt):
+        # Nunca se pierde texto: si ya hay un archivo con ese nombre, primero se respalda.
+        gd.respaldar_archivo_local(destino_odt)
     tmp_dir = tempfile.mkdtemp(prefix="aq-open-gd-")
     tmp_docx = os.path.join(tmp_dir, "in.docx")
     copia = None
@@ -5612,6 +5747,9 @@ class _PollerGoogleDocs:
                 gd = _importar_modulo_local("gdocs_sync")
                 if gd is None or not gd.cargar_token():
                     continue
+                if gd.requiere_reconexion():
+                    # F0.2: token rechazado → el sondeo no llama a Google hasta «Reconectar».
+                    continue
                 cfg = gd.cargar_links().get("settings") or {}
                 if not bool(cfg.get("auto_sync_on_save", True)):
                     continue
@@ -5619,7 +5757,14 @@ class _PollerGoogleDocs:
                 vin = gd.obtener_vinculo(clave)
                 if not vin or not vin.get("doc_id") or not bool(vin.get("auto_sync", True)):
                     continue
-                meta = gd.obtener_metadatos_doc(vin["doc_id"])
+                if str(vin.get("last_status") or "") == "pendiente":
+                    # F0.5: ya avisado; espera a que el usuario dispare la bajada.
+                    continue
+                try:
+                    meta = gd.obtener_metadatos_doc(vin["doc_id"])
+                except gd.ReconexionRequerida:
+                    _despachar_en_principal(lambda: _CONTADOR_ESTADO.get("listener") and _CONTADOR_ESTADO["listener"]._emitir_seguro())
+                    continue
                 rmt = str(meta.get("modifiedTime") or "")
                 if rmt and rmt != str(vin.get("last_remote_mtime") or ""):
                     _despachar_en_principal(lambda doc_ref=d: gdocs_sincronizar_doc(doc_ref, motivo="poller"))

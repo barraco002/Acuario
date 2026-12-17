@@ -1143,6 +1143,10 @@ def formatear_chip_gdocs(gd):
         return ("☁ Docs", "normal")
     if est == "sincronizando":
         return ("☁ ↻", "ok")
+    if est == "reconectar":
+        return ("☁ Reconectar", "warn")
+    if est == "pendiente":
+        return ("☁ ↓", "warn")
     if est in ("conflicto", "error"):
         return ("☁ !", "warn")
     if gd.get("vinculado"):
@@ -1788,6 +1792,10 @@ class Pildora:
         est = str(gd.get("estado") or "")
         if est == "sincronizando":
             return ("↻  Docs", self.ov.get("progress_fg", self.ov["texto"]), self.ov.get("accent_soft", self.ov["hover"]))
+        if est == "reconectar":
+            return ("!  Reconectar", self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
+        if est == "pendiente":
+            return ("↓  Docs", self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
         if est in ("conflicto", "error"):
             return ("!  Docs", self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
         if gd.get("vinculado"):
