@@ -57,8 +57,10 @@
 - Modify `herramientas/probar_avanzadas.py` only if a UNO measurement seam is required.
 
 **Interfaces:**
-- Define a pure layout helper returning a rectangle `(x, y, width, height)` from Writer rect, visible page/gutter bounds, monitor work area, requested HUD size, preference, and active/menu state.
-- Existing callers must pass the measured page/gutter rectangle; if measurement is unavailable, choose a documented safe compact fallback and mark confidence false rather than assume the gutter.
+- Implement `calcular_rect_pagina_visible(rect_writer, view_rect, page_width_100mm, visible_width_twips, scroll_x_twips) -> (left, top, right, bottom) | None` in `contador_overlay.py`. `view_rect` is `getContainerWindow().getPosSize()` in screen coordinates (external measurement: it coincides with `getLocationOnScreen()`), with a relative-origin fallback for headless `(0,0)` values. Derive pixels-per-twip as `view_width_px / visible_width_twips`, and subtract the horizontal scroll field before centering the current page. Invalid/zero ViewData returns None.
+- Implement `calcular_layout_hud(rect_writer, rect_pagina, area_trabajo, ancho_solicitado, alto_solicitado, posicion="izquierda", ancho_minimo=44, elevacion=10) -> (x, y, ancho, alto, confianza)` in `contador_overlay.py`.
+- All rectangles are `(left, top, right, bottom)` in physical screen pixels. With a visible page rect, prefer the user-selected safe gutter and shrink to its available width; `centro` centers within the larger gutter. If neither gutter can hold `ancho_minimo`, return a 44px edge capsule with `confianza=False`. If page geometry is unavailable, cap to 240px and mark confidence false. Always cap width/height to the monitor work area.
+- `motor_escritura.py` adds `page_geometry={view_rect, page_width_100mm, visible_width_twips, scroll_x_twips}` to metrics JSON using `getViewData()` fields 3/5 and current PageStyle width. If parsing/validation fails, use the explicitly marked compact fallback, never assume the full gutter. The current headless UNO probe returns zero ViewData fields; visible geometry verification remains mandatory in Task 5.
 
 - [ ] Add failing tests for: idle and active Sprint width vs visible page edge; a page panned left; no gutter; narrow Writer window; multi-monitor with negative coordinates; HUD/popup wider/taller than work area. Assert right/bottom are on-screen and no page intersection when a gutter exists.
 - [ ] Run focused overlay tests and observe failures.

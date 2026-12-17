@@ -879,6 +879,85 @@ def main():
     except Exception as _e37:
         res(False, "O37", "controles rapidos de Sprint", repr(_e37)[:200])
 
+    # O38: geometria adaptable HUD/popup con borde real de hoja, fallback compacto y limites del monitor
+    try:
+        _layout38 = getattr(ov, "calcular_layout_hud", None)
+        _casos38 = [
+            ("idle", (0, 0, 1440, 900), (331, 150, 1110, 870), (0, 0, 1440, 900), 300, 46, "izquierda", True, "safe"),
+            ("sprint", (0, 0, 1440, 900), (331, 150, 1110, 870), (0, 0, 1440, 900), 496, 46, "izquierda", True, "safe"),
+            ("pan_left", (0, 0, 1440, 900), (200, 150, 979, 870), (0, 0, 1440, 900), 496, 46, "izquierda", True, "safe"),
+            ("no_gutter", (0, 0, 1440, 900), (0, 150, 1440, 870), (0, 0, 1440, 900), 496, 46, "izquierda", False, "edge"),
+            ("no_page_measure", (0, 0, 1440, 900), None, (0, 0, 1440, 900), 496, 46, "izquierda", False, "compact"),
+            ("small_monitor", (0, 0, 800, 600), (300, 100, 700, 550), (0, 0, 800, 600), 900, 700, "izquierda", False, "safe"),
+            ("negative_monitor", (-1800, 0, -300, 900), (-1200, 120, -500, 800), (-1920, 0, 0, 1040), 300, 46, "izquierda", True, "safe"),
+        ]
+        _oks38 = []
+        _det38 = []
+        for _nm38, _rw38, _pg38, _work38, _w38, _h38, _pos38, _conf38, _modo38 in _casos38:
+            _x38, _y38, _ow38, _oh38, _c38 = _layout38(
+                _rw38, _pg38, _work38, _w38, _h38, _pos38)
+            _wl38, _wt38, _wr38, _wb38 = _work38
+            _bounds38 = (_x38 >= _wl38 + 6 and _y38 >= _wt38 + 6
+                         and _x38 + _ow38 <= _wr38 - 6 and _y38 + _oh38 <= _wb38 - 6)
+            _intersect38 = bool(_pg38 and _x38 < _pg38[2] and _x38 + _ow38 > _pg38[0]
+                                and _y38 < _pg38[3] and _y38 + _oh38 > _pg38[1])
+            _shape38 = ((_ow38 <= 44) if _modo38 == "edge" else
+                        (_ow38 <= 240) if _modo38 == "compact" else True)
+            _safe38 = (not _intersect38 if _modo38 == "safe" else True)
+            _oks38.append(bool(_bounds38 and _c38 == _conf38 and _shape38 and _safe38))
+            _det38.append((_nm38, (_x38, _y38, _ow38, _oh38), _c38, _intersect38))
+        res(all(_oks38), "O38",
+            "HUD/Sprint: evita la hoja con margen real, compacta si falta, soporta página desplazada y nunca se sale del monitor",
+            _det38)
+    except Exception as _e38:
+        res(False, "O38", "geometria adaptable de cápsula y popup", repr(_e38)[:220])
+
+    # O39: ViewData + ancho/zoom de página se convierte a coordenadas absolutas incluyendo pan horizontal
+    try:
+        _rect_pag39 = getattr(ov, "calcular_rect_pagina_visible", None)
+        _w39 = (100, 50, 1540, 950)
+        _v39 = (100, 150, 1440, 760)  # getContainerWindow().getPosSize(): coordenadas de pantalla (medición externa)
+        _p39 = _rect_pag39(_w39, _v39, 21000, 21600, 0)
+        _p39_pan = _rect_pag39(_w39, _v39, 21000, 21600, 1000)
+        _mal39 = _rect_pag39(_w39, _v39, 21000, 0, 0)
+        _ok39 = (
+            _p39 is not None and _mal39 is None
+            and _p39[0] == 423 and _p39[2] == 1217
+            and _p39[1] == 150 and _p39[3] == 910
+            and _p39_pan is not None and _p39_pan[0] == 356 and _p39_pan[2] == 1150
+        )
+        res(_ok39, "O39",
+            "page rect visible derivado de ViewData horizontal scroll y PageStyle.Width respeta DPI/zoom y pan",
+            "page=%r pan=%r invalid=%r" % (_p39, _p39_pan, _mal39))
+    except Exception as _e39:
+        res(False, "O39", "page rect visible desde ViewData", repr(_e39)[:220])
+
+    # O40: modo compacto y chip Sprint abreviado para no invadir la hoja
+    try:
+        import time as _tm40
+        _sp40 = {"inicio_ts": _tm40.time() - 305, "ganadas": 42, "meta_min": 25,
+                 "meta_palabras": 0, "pausado": False, "pausado_acum": 0.0}
+        _sp41 = {"inicio_ts": _tm40.time() - 305, "ganadas": 400, "meta_min": 0,
+                 "meta_palabras": 1000, "pausado": True, "pausado_acum": 0.0,
+                 "pausa_desde_ts": _tm40.time() - 60}
+        _ok40 = (
+            ov.modo_ancho_hud(44) == "edge"
+            and ov.modo_ancho_hud(150) == "micro"
+            and ov.modo_ancho_hud(220) == "compact"
+            and ov.modo_ancho_hud(300) == "medium"
+            and ov.modo_ancho_hud(496) == "full"
+            and ov.formatear_chip_sprint_compacto(_sp40, ahora=_tm40.time()) == "● 19:55 +42"
+            and ov.formatear_chip_sprint_compacto(_sp41, ahora=_tm40.time()) == "⏸ 400/1000"
+            and ov.formatear_chip_sprint_compacto(None) == "▸ Sprint"
+        )
+        res(_ok40, "O40", "HUD compacto: umbrales de ancho y Sprint abreviado sin perder tiempo/meta",
+            "time=%r words=%r modes=%r" % (
+                ov.formatear_chip_sprint_compacto(_sp40, ahora=_tm40.time()),
+                ov.formatear_chip_sprint_compacto(_sp41, ahora=_tm40.time()),
+                [ov.modo_ancho_hud(w40) for w40 in (44, 150, 220, 300, 496)]))
+    except Exception as _e40:
+        res(False, "O40", "modo compacto y chip Sprint abreviado", repr(_e40)[:220])
+
     # O13: matriz visible real y autocontenida (verifica z-order TOPMOST, NOACTIVATE, DPI y foco)
     if a.visible:
         try:

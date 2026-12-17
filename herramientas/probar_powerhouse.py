@@ -566,6 +566,114 @@ def main():
             p18d if "p18d" in locals() else None,
             p18e if "p18e" in locals() else None))
 
+    # ---------------- PH19: IDs rescatados round-trip + agrupación/filtro del catálogo ----------------
+    try:
+        temas19 = et.listar_temas()
+        mal19 = []
+        for item19 in temas19:
+            resuelto19 = et.resolver_tema(item19["id"])
+            pal19 = resuelto19.get("palette") or {}
+            if resuelto19.get("scheme_name") != item19["scheme_name"]:
+                mal19.append((item19["id"], "scheme", resuelto19.get("scheme_name"), item19["scheme_name"]))
+            if pal19.get("DocColor") != item19["swatch_doc"]:
+                mal19.append((item19["id"], "doc", pal19.get("DocColor"), item19["swatch_doc"]))
+            if item19["origen"] == "rescued" and resuelto19.get("_origen") != "rescued":
+                mal19.append((item19["id"], "origin", resuelto19.get("_origen")))
+        agrupado19 = et.agrupar_filtrar_temas(temas19, "dark")
+        ids_agrupados19 = [x["id"] for xs in agrupado19.values() for x in xs]
+        grupos19_ok = (
+            [x["id"] for x in agrupado19.get("Incluidos", [])] == ["dark_castle"]
+            and agrupado19.get("Mis presets") == []
+            and [x["id"] for x in agrupado19.get("Rescatados", [])] == ["rescatado:Dark Castle"]
+            and "rescatado:AQUARIUS" not in ids_agrupados19
+        )
+        ok_ph19 = not mal19 and grupos19_ok
+    except Exception as e19:
+        ok_ph19 = False
+        mal19 = repr(e19)[:180]
+    res(ok_ph19, "PH19",
+        "Catálogo de temas: todo ID listado (incluido rescatado:<nombre>) resuelve a su esquema real y se agrupa/filtra sin acentos",
+        mal19)
+
+    # ---------------- PH20: apariencia/iconos efectivos independientes del tema ----------------
+    try:
+        tema_claro20 = et.resolver_tema("word_claro")
+        estado20 = ui_guard.estado_workspace_defecto()
+        estado20["theme"] = "word_claro"
+        estado20["application_appearance_override"] = 2
+        estado20["symbol_style_override"] = "sifr_dark_svg"
+        man20 = ui_guard.construir_manifiesto_efectivo(ui_guard.cargar_manifest(), estado20)
+        hojas20 = {(x["path"], x["name"]): x["value"] for x in man20.get("xcu_leaf") or []}
+        hijos20 = {x["node"]: x["value"] for x in (man20.get("xcu_scheme") or {}).get("hijos") or []}
+        doc_claro20 = str(int(str(tema_claro20["palette"]["DocColor"]).lstrip("#"), 16))
+        ap20 = et.apariencia_efectiva(estado20, tema_claro20)
+        ic20 = et.icono_efectivo(estado20, tema_claro20)
+        estado20b = dict(estado20, application_appearance_override=None, symbol_style_override=None)
+        man20b = ui_guard.construir_manifiesto_efectivo(ui_guard.cargar_manifest(), estado20b)
+        hojas20b = {(x["path"], x["name"]): x["value"] for x in man20b.get("xcu_leaf") or []}
+        ok_ph20 = (
+            ap20 == 2 and ic20 == "sifr_dark_svg"
+            and hojas20.get(("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance")) == "2"
+            and hojas20.get(("/org.openoffice.Office.Common/Misc", "SymbolStyle")) == "sifr_dark_svg"
+            and hojas20.get(("/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme")) == "Aquarius Word Claro"
+            and hijos20.get("DocColor") == doc_claro20
+            and et.apariencia_efectiva(estado20b, tema_claro20) == 1
+            and et.icono_efectivo(estado20b, tema_claro20) == "colibre_svg"
+            and hojas20b.get(("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance")) == "1"
+            and hojas20b.get(("/org.openoffice.Office.Common/Misc", "SymbolStyle")) == "colibre_svg"
+        )
+        det20 = (ap20, ic20, hojas20.get(("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance")),
+                 hojas20.get(("/org.openoffice.Office.Common/Misc", "SymbolStyle")), hijos20.get("DocColor"), doc_claro20)
+    except Exception as e20:
+        ok_ph20 = False
+        det20 = repr(e20)[:180]
+    res(ok_ph20, "PH20",
+        "Overrides de apariencia/iconos: se aplican sin tocar DocColor del tema; sin override vuelve la recomendación del tema",
+        det20)
+
+    # ---------------- PH21: Google Docs operaciones únicas + respuesta final correlacionada ----------------
+    try:
+        tr21 = gd.RastreadorOperaciones()
+        op21 = tr21.iniciar("sincronizar")
+        duplicada21 = tr21.iniciar("crear")
+        ack21 = {"op_id": op21, "accion": "gdocs_sincronizar_ahora", "ok": True,
+                 "mensaje": "Sincronizando con Google Docs…", "pendiente": True}
+        final21 = {"op_id": op21, "accion": "gdocs_sincronizar_ahora", "ok": True,
+                   "mensaje": "☁ Sincronizado con Google Docs (Capitulo 1)."}
+        ajena21 = {"op_id": "otra-op", "ok": True, "mensaje": "☁ Sincronizado"}
+        marc21 = motor._marcar_respuesta_cmd(
+            {"accion": "gdocs_sincronizar_ahora", "op_id": op21, "nonce": "999"},
+            {"ok": True, "mensaje": "Sincronizando con Google Docs…"})
+        with tempfile.TemporaryDirectory(prefix="ph21-") as td21:
+            ruta21 = os.path.join(td21, "aquarius-resp.json")
+            with open(ruta21, "w", encoding="utf-8") as f:
+                json.dump(final21, f)
+            leida21 = gd.leer_respuesta_si_final(ruta21, op21)
+            stale21 = gd.leer_respuesta_si_final(ruta21, "otra-op")
+            with open(ruta21, "w", encoding="utf-8") as f:
+                f.write("{roto")
+            corrupta21 = gd.leer_respuesta_si_final(ruta21, op21)
+        term_falsa21 = tr21.terminar((op21 or 0) + 999)
+        term_ok21 = tr21.terminar(op21)
+        op22_21 = tr21.iniciar("crear")
+        ok_ph21 = (
+            op21 is not None and duplicada21 is None
+            and not gd.es_respuesta_final(ack21, op21)
+            and gd.es_respuesta_final(final21, op21)
+            and not gd.es_respuesta_final(ajena21, op21)
+            and gd.es_respuesta_final({"op_id": op21, "ok": False, "mensaje": "☁ Error: sin permiso"}, op21)
+            and marc21.get("op_id") == op21 and marc21.get("pendiente") is True
+            and leida21 == final21 and stale21 is None and corrupta21 is None
+            and term_falsa21 is False and term_ok21 is True and op22_21 is not None
+        )
+        det21 = (op21, duplicada21, leida21, stale21, corrupta21, marc21)
+    except Exception as e21:
+        ok_ph21 = False
+        det21 = repr(e21)[:180]
+    res(ok_ph21, "PH21",
+        "Google Docs UI: una sola operación activa y solo la respuesta final con op_id correcto la cierra",
+        det21)
+
     print("Resumen powerhouse: %d FAIL" % fallos)
     return fallos
 

@@ -123,6 +123,8 @@ def estado_workspace_defecto():
         "session_goal_words": 500,
         "dialogue_style": "raya",
         "page_preset": "word_a4",
+        "application_appearance_override": None,
+        "symbol_style_override": None,
     }
 
 
@@ -156,6 +158,13 @@ def escribir_estado_workspace(user_dir, estado):
             limpio[k] = v
     if limpio.get("workspace") not in ESPACIOS_VALIDOS:
         limpio["workspace"] = DEFAULT_WORKSPACE
+    try:
+        apar_override = int(limpio.get("application_appearance_override")) if limpio.get("application_appearance_override") is not None else None
+    except Exception:
+        apar_override = None
+    limpio["application_appearance_override"] = apar_override if apar_override in (1, 2) else None
+    icono_override = limpio.get("symbol_style_override")
+    limpio["symbol_style_override"] = str(icono_override).strip() or None if isinstance(icono_override, str) else None
     tmp = ruta + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(limpio, f, ensure_ascii=False, indent=2)
@@ -185,8 +194,14 @@ def construir_manifiesto_efectivo(man_base, estado, ruta_temas=None):
 
     if tema_obj and tema_obj.get("palette"):
         sch_name = tema_obj.get("scheme_name") or "AQUARIUS"
-        sym = tema_obj.get("symbol_style") or "colibre_dark_svg"
-        app_app = str(tema_obj.get("application_appearance", 2))
+        if et_mod and hasattr(et_mod, "icono_efectivo"):
+            sym = et_mod.icono_efectivo(estado, tema_obj)
+        else:
+            sym = tema_obj.get("symbol_style") or "colibre_dark_svg"
+        if et_mod and hasattr(et_mod, "apariencia_efectiva"):
+            app_app = str(et_mod.apariencia_efectiva(estado, tema_obj))
+        else:
+            app_app = str(tema_obj.get("application_appearance", 2))
         lo_theme = str(tema_obj.get("libreoffice_theme", 1))
         use_white = "true" if tema_obj.get("use_only_white_doc", False) else "false"
         visibles = tema_obj.get("visibles") or {"Links": True, "LinksVisited": True, "Shadow": True}
@@ -210,6 +225,23 @@ def construir_manifiesto_efectivo(man_base, estado, ruta_temas=None):
         app_app = "2"
         lo_theme = "1"
         use_white = "false"
+
+    # Overrides explícitos también valen si el tema no pudo resolverse.
+    _ov_ap = (estado or {}).get("application_appearance_override")
+    try:
+        if _ov_ap is not None and int(_ov_ap) in (1, 2):
+            app_app = str(int(_ov_ap))
+    except Exception:
+        pass
+    _ov_ic = (estado or {}).get("symbol_style_override")
+    if isinstance(_ov_ic, str) and _ov_ic.strip():
+        _validos_ic = None
+        try:
+            _validos_ic = {c[0] for c in (et_mod.ICONOS_DISPONIBLES if et_mod else ())}
+        except Exception:
+            _validos_ic = None
+        if _validos_ic is None or _ov_ic.strip() in _validos_ic:
+            sym = _ov_ic.strip()
 
     rulers_val = "true" if show_rulers else "false"
     status_val = "true" if show_statusbar else "false"

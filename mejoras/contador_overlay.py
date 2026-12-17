@@ -487,6 +487,126 @@ def _area_trabajo_ventana(hwnd):
         return None
 
 
+def calcular_rect_pagina_visible(rect_writer, view_rect, page_width_100mm,
+                                 visible_width_twips, scroll_x_twips=0):
+    """Deriva el rect visible de papel desde la vista Writer y su desplazamiento horizontal.
+
+    `view_rect` usa getContainerWindow().getPosSize(): en Writer visible esas
+    coordenadas son de pantalla (coinciden con getLocationOnScreen); se conserva
+    un fallback relativo para valores headless cerca de (0,0).
+    `visible_width_twips` y `scroll_x_twips` son los campos 5 y 3 del ViewData probado
+    en esta versión. Devuelve None ante datos ausentes/inválidos para activar fallback.
+    """
+    try:
+        wl, wt, wr, wb = (int(v) for v in rect_writer)
+        vx, vy, vw, vh = (int(v) for v in view_rect)
+        page_w = float(page_width_100mm)
+        visible_twips = float(visible_width_twips)
+        scroll_twips = float(scroll_x_twips or 0)
+        if vw <= 0 or vh <= 0 or page_w <= 0 or visible_twips <= 0:
+            return None
+
+        def _a_pantalla(valor, minimo, maximo):
+            if minimo <= valor <= maximo:
+                return valor
+            if 0 <= valor <= (maximo - minimo):
+                return minimo + valor
+            return None
+
+        ox = _a_pantalla(vx, wl, wr)
+        oy = _a_pantalla(vy, wt, wb)
+        if ox is None or oy is None:
+            return None
+        escala = vw / visible_twips
+        ancho_twips = page_w * 1440.0 / 2540.0
+        ancho_px = ancho_twips * escala
+        if ancho_px <= 0:
+            return None
+        left = ox + (vw - ancho_px) / 2.0 - scroll_twips * escala
+        right = left + ancho_px
+        return (int(round(left)), int(oy), int(round(right)), int(oy + vh))
+    except Exception:
+        return None
+
+
+def calcular_layout_hud(rect_writer, rect_pagina, area_trabajo, ancho_solicitado,
+                        alto_solicitado, posicion="izquierda", ancho_minimo=44,
+                        elevacion=10):
+    """Coloca/compacta HUD o popup sin cruzar la hoja cuando hay gutter medido.
+
+    Devuelve `(x, y, ancho, alto, confianza)`. confianza=True significa que la
+    página fue medida y la ventana cabe entera en un gutter; sin ese dato se usa
+    un fallback compacto y se marca False.
+    """
+    try:
+        l, t, r, b = (int(v) for v in rect_writer)
+        wl, wt, wr, wb = (int(v) for v in (area_trabajo or rect_writer))
+        req_w, req_h = max(1, int(ancho_solicitado)), max(1, int(alto_solicitado))
+        min_w = max(1, int(ancho_minimo))
+    except Exception:
+        return (0, 0, 44, 44, False)
+
+    max_w = max(1, wr - wl - 12)
+    max_h = max(1, wb - wt - 12)
+    ancho = min(req_w, max_w)
+    alto = min(req_h, max_h)
+    recortado = ancho != req_w or alto != req_h
+    gap = 8
+    candidato_izq = max(wl + 6, l + 18)
+    candidato_der = max(wl + 6, r - ancho - 24)
+    confianza = False
+
+    if rect_pagina:
+        try:
+            pl, _pt, pr, _pb = (int(v) for v in rect_pagina)
+        except Exception:
+            rect_pagina = None
+        else:
+            avail_izq = max(0, min(wr - 6, pl - gap) - candidato_izq)
+            x_der = max(wl + 6, pr + gap)
+            avail_der = max(0, wr - 6 - x_der)
+            orden = ("izquierda", "derecha")
+            if posicion == "derecha":
+                orden = ("derecha", "izquierda")
+            elif posicion == "centro":
+                orden = (("izquierda", "derecha") if avail_izq >= avail_der
+                         else ("derecha", "izquierda"))
+
+            anchos = {"izquierda": avail_izq, "derecha": avail_der}
+            xs = {"izquierda": candidato_izq, "derecha": x_der}
+            lado = next((p for p in orden if anchos[p] >= req_w), None)
+            if lado is None:
+                lado = next((p for p in orden if anchos[p] >= min_w), None)
+            if lado is not None:
+                ancho = min(req_w, anchos[lado])
+                x = xs[lado]
+                confianza = True
+            else:
+                # No hay gutter suficiente: mantener una pestaña pequeña en el borde
+                # inferior preferido, en vez de extender la barra larga sobre la hoja.
+                ancho = min(min_w, max_w)
+                x = wl + 6 if posicion != "derecha" else wr - ancho - 6
+                confianza = False
+    else:
+        ancho = min(ancho, 240)
+        if posicion == "derecha":
+            x = r - ancho - 24
+        elif posicion == "centro":
+            x = l + max(18, ((r - l) - ancho) // 2)
+        else:
+            x = l + 18
+
+    x = max(wl + 6, min(int(x), wr - ancho - 6))
+    bottom = min(b - int(elevacion), wb - 6)
+    y = max(wt + 6, bottom - alto)
+    if y + alto > wb - 6:
+        alto = max(1, wb - 6 - y)
+        confianza = False
+    if recortado:
+        confianza = False
+    return (int(x), int(y), int(ancho), int(alto), bool(confianza))
+
+
 def calcular_posicion_hud(rect_writer, area_trabajo, ancho, alto,
                           posicion="izquierda", elevacion=10):
     """Posicion (x, y) de la capsula HUD dentro de la ventana de Writer.
@@ -967,6 +1087,40 @@ def formatear_chip_sprint(sp, ahora=None):
     return (txt, ratio, pausado)
 
 
+def modo_ancho_hud(ancho):
+    """Modo visual según el ancho final disponible, del estado de borde al completo."""
+    try:
+        w = int(ancho)
+    except Exception:
+        return "compact"
+    if w < 90:
+        return "edge"
+    if w < 200:
+        return "micro"
+    if w < 240:
+        return "compact"
+    if w < 340:
+        return "medium"
+    return "full"
+
+
+def formatear_chip_sprint_compacto(sp, ahora=None):
+    """Chip Sprint corto para cápsulas estrechas: conserva restante/meta y ganadas."""
+    if not isinstance(sp, dict) or not sp:
+        return "▸ Sprint"
+    txt, _ratio, pausado = formatear_chip_sprint(sp, ahora=ahora)
+    cuerpo = txt[1:].strip() if txt else ""
+    partes = [p.strip() for p in cuerpo.split("·") if p.strip()]
+    if int(sp.get("meta_palabras", 0) or 0) > 0:
+        cuerpo_corto = partes[0].lstrip("+").replace(" pal.", "") if partes else ""
+    elif len(partes) >= 2:
+        cuerpo_corto = "%s %s" % (partes[0], partes[1].replace(" pal.", ""))
+    else:
+        cuerpo_corto = partes[0] if partes else ""
+    prefijo = "⏸" if pausado else "●"
+    return ("%s %s" % (prefijo, cuerpo_corto)).strip()
+
+
 def controles_sprint(sp):
     """(texto, accion, cancelar) del control rapido de Sprint en la capsula.
 
@@ -1133,6 +1287,9 @@ class Pildora:
         self.hwnd_writer = None
         self.rect_writer = None
         self.menu_abierto = False
+        self._modo_ancho = "full"
+        self._layout_confianza = False
+        self._colocando = False
         self.subvista = "principal"
         self.paleta = None
         self.datos = None
@@ -1186,8 +1343,21 @@ class Pildora:
             pass
 
         self.menu = tk.Frame(self.cont, bg=self.ov["fondo"])
+        self.menu_canvas = tk.Canvas(self.menu, bg=self.ov["fondo"], highlightthickness=0, bd=0)
+        self.menu_barra = tk.Scrollbar(self.menu, orient="vertical", command=self.menu_canvas.yview, troughcolor=self.ov["fondo"], bg=self.ov["superficie"], activebackground=self.ov["hover"], highlightbackground=self.ov["borde"])
+        self.menu_inner = tk.Frame(self.menu_canvas, bg=self.ov["fondo"])
+        self._menu_window = self.menu_canvas.create_window((0, 0), window=self.menu_inner, anchor="nw")
+        self.menu_canvas.configure(yscrollcommand=self.menu_barra.set)
+        self.menu_barra.pack(side="right", fill="y")
+        self.menu_canvas.pack(side="left", fill="both", expand=True)
+        self.menu_canvas.bind("<Configure>", self._al_redimensionar_menu)
+        self.menu_inner.bind("<Configure>", lambda _e: self._actualizar_scroll_menu())
+        for _seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.menu_canvas.bind(_seq, self._al_rueda_menu)
+            self.menu_inner.bind(_seq, self._al_rueda_menu)
+            self.menu_barra.bind(_seq, self._al_rueda_menu)
         self.filas = {}
-        self.fila_sprint = tk.Label(self.menu, text="", fg=self.ov["sprint"], bg=self.ov["fondo"],
+        self.fila_sprint = tk.Label(self.menu_inner, text="", fg=self.ov["sprint"], bg=self.ov["fondo"],
                                     font=("Segoe UI", 9), anchor="w", padx=12, pady=3)
 
         # Cápsula inferior moderna redondeada:
@@ -1329,32 +1499,159 @@ class Pildora:
             _candidatos_writer(self.pid), self.pid, self.rect_ref)
         return self.hwnd_writer is not None
 
+    def _rect_pagina_actual(self, rc_writer):
+        pg = (self.datos or {}).get("page_geometry")
+        if not isinstance(pg, dict):
+            return None
+        return calcular_rect_pagina_visible(
+            rc_writer, pg.get("view_rect") or [],
+            pg.get("page_width_100mm") or 0,
+            pg.get("visible_width_twips") or 0,
+            pg.get("scroll_x_twips", 0) or 0)
+
+    def _aplicar_ancho_disponible(self, ancho_final):
+        """Aplica la jerarquía visual para el ancho final sin llamar recursivamente a colocar()."""
+        modo_previo = getattr(self, "_modo_ancho", "full")
+        modo = modo_ancho_hud(ancho_final)
+        self._modo_ancho = modo
+        cambio = modo != modo_previo
+
+        sp_activo = bool((self.datos or {}).get("sprint"))
+        if sp_activo:
+            cambio = bool(self._configurar_texto_sprint()) or cambio
+
+        hoy_visible = bool(getattr(self, "toast_texto", "") and time.time() < getattr(self, "toast_hasta", 0.0))
+        if not hoy_visible:
+            try:
+                hoy_visible = int((self.datos or {}).get("palabras_hoy") or 0) > 0
+            except Exception:
+                hoy_visible = False
+        gdocs_cfg = bool(((self.datos or {}).get("gdocs") or {}).get("configurado"))
+        tts_activo = bool((self.datos or {}).get("tts_activo"))
+
+        mostrar_contador = modo != "edge"
+        mostrar_flecha = modo in ("medium", "full")
+        mostrar_hoy = hoy_visible and (modo == "full" or (modo == "medium" and not sp_activo))
+        mostrar_sprint = sp_activo and modo in ("compact", "medium", "full")
+        mostrar_ctl = sp_activo and modo in ("compact", "medium", "full")
+        mostrar_cancel = sp_activo and modo in ("medium", "full")
+        mostrar_gdocs = modo == "full" and gdocs_cfg
+        mostrar_tts = modo == "full" and tts_activo
+        mostrar_brand = (modo in ("edge", "micro", "medium", "full")
+                         or (modo == "compact" and not sp_activo))
+        mostrar_ocultar = modo == "full"
+
+        # Reordenar siempre la fila: pack_forget + pack en orden evita que un widget
+        # reaplicado quede tras el botón de ocultar o que sobrevivan separadores huérfanos.
+        orden_capsula = [
+            (self.frame_cont, {"side": "left", "padx": (2, 2)}, mostrar_contador),
+            (self.sep_1, {"side": "left", "pady": 5, "padx": 4}, modo == "full"),
+            (self.btn_sprint, {"side": "left", "padx": 1}, mostrar_sprint),
+            (self.btn_sprint_ctl, {"side": "left"}, mostrar_ctl),
+            (self.btn_sprint_cancel, {"side": "left", "padx": (0, 2)}, mostrar_cancel),
+            (self.sep_2, {"side": "left", "pady": 5, "padx": 4}, modo == "full"),
+            (self.btn_gdocs, {"side": "left", "padx": 1}, mostrar_gdocs),
+            (self.sep_capsula, {"side": "left", "pady": 5, "padx": 4}, modo == "full"),
+            (self.btn_tts, {"side": "left", "padx": (0, 6)}, mostrar_tts),
+            (self.lbl_brand, {"side": "left", "padx": (0, 2)}, mostrar_brand),
+            (self.btn_ocultar, {"side": "right", "padx": (0, 2)}, mostrar_ocultar),
+        ]
+        for widget, _kw, _mostrar in orden_capsula:
+            try:
+                if widget.winfo_manager():
+                    widget.pack_forget()
+            except Exception:
+                pass
+        for widget, kwargs, mostrar in orden_capsula:
+            if mostrar:
+                try:
+                    widget.pack(**kwargs)
+                except Exception:
+                    pass
+        self._ctl_sprint_visible = bool(mostrar_ctl)
+
+        for widget in (self.etiqueta, self.lbl_cont_arr, self.lbl_hoy):
+            try:
+                if widget.winfo_manager():
+                    widget.pack_forget()
+            except Exception:
+                pass
+        if mostrar_contador:
+            self.etiqueta.pack(side="left", padx=(6, 0))
+            if mostrar_flecha:
+                self.lbl_cont_arr.pack(side="left", padx=(0, 2))
+            if mostrar_hoy:
+                self.lbl_hoy.pack(side="left", padx=(4, 4), pady=4)
+        return cambio
+
     def colocar(self):
+        if getattr(self, "_colocando", False):
+            return
         rc = _rect(self.hwnd_writer)
         if not rc:
             return
-        self.root.update_idletasks()
-        # Sin mínimos artificiales: la cápsula mide lo que pide, para caber en el margen.
-        w = self.root.winfo_reqwidth()
-        if self.menu_abierto:
-            w = max(w, 300)
-        h = self.root.winfo_reqheight()
-        eleva = 30 if (self.datos or {}).get("statusbar") else 10
-        work = _area_trabajo_ventana(self.hwnd_writer)
-        x, y = calcular_posicion_hud(
-            rc, work, w, h, getattr(self, "posicion", "izquierda"), eleva)
-        self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
-        self.root.update_idletasks()
-        hwnd_raiz = self._hwnd_raiz()
+        self._colocando = True
         try:
-            user32.SetWindowPos(
-                wintypes.HWND(hwnd_raiz), wintypes.HWND(-1),
-                int(x), int(y), int(w), int(h), 0x0010,
-            )
-        except Exception:
-            pass
-        _aplicar_region_redondeada(hwnd_raiz, w, h, radio=(12 if self.menu_abierto else 16))
-        self._dibujar_progreso()
+            self.root.update_idletasks()
+            eleva = 30 if (self.datos or {}).get("statusbar") else 10
+            work = _area_trabajo_ventana(self.hwnd_writer)
+            pagina = self._rect_pagina_actual(rc)
+            sp_activo = bool((self.datos or {}).get("sprint"))
+            x = y = w = h = 0
+            confianza = False
+            for _intento in range(3):
+                w_req = self.root.winfo_reqwidth()
+                if self.menu_abierto:
+                    w_req = max(w_req, 300)
+                    h_req = (self.menu_inner.winfo_reqheight()
+                             + self.barra_wrap.winfo_reqheight() + 2)
+                else:
+                    h_req = self.root.winfo_reqheight()
+                ancho_minimo = 240 if (self.menu_abierto or sp_activo) else 160
+                x, y, w, h, confianza = calcular_layout_hud(
+                    rc, pagina, work, w_req, h_req,
+                    getattr(self, "posicion", "izquierda"), ancho_minimo, eleva)
+                if not self._aplicar_ancho_disponible(w):
+                    break
+                self.root.update_idletasks()
+
+            if self.menu_abierto and w < 240 and work:
+                # Popup abierto por el usuario: aunque no haya gutter, conservar un
+                # ancho útil y desplazable sin salir del monitor.
+                wl, _wt, wr, _wb = work
+                w = min(300, max(240, w), max(1, wr - wl - 12))
+                if getattr(self, "posicion", "izquierda") == "derecha":
+                    x = wr - w - 6
+                elif getattr(self, "posicion", "izquierda") == "centro":
+                    x = rc[0] + max(6, ((rc[2] - rc[0]) - w) // 2)
+                else:
+                    x = wl + 6
+                x = max(wl + 6, min(int(x), wr - w - 6))
+                self._aplicar_ancho_disponible(w)
+                confianza = False
+
+            self._layout_confianza = bool(confianza)
+            self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
+            self.root.update_idletasks()
+            if self.menu_abierto:
+                try:
+                    alto_menu = max(1, int(h) - int(self.barra_wrap.winfo_reqheight()) - 2)
+                    self.menu_canvas.configure(height=alto_menu)
+                    self._actualizar_scroll_menu()
+                except Exception:
+                    pass
+            hwnd_raiz = self._hwnd_raiz()
+            try:
+                user32.SetWindowPos(
+                    wintypes.HWND(hwnd_raiz), wintypes.HWND(-1),
+                    int(x), int(y), int(w), int(h), 0x0010,
+                )
+            except Exception:
+                pass
+            _aplicar_region_redondeada(hwnd_raiz, w, h, radio=(12 if self.menu_abierto else 16))
+            self._dibujar_progreso()
+        finally:
+            self._colocando = False
 
     def _hwnd_raiz(self):
         h = self.root.winfo_id()
@@ -1417,6 +1714,17 @@ class Pildora:
         self.root.configure(bg=self.ov["borde"])
         self.cont.configure(bg=self.ov["fondo"])
         self.menu.configure(bg=self.ov["fondo"])
+        if hasattr(self, "menu_inner"):
+            self.menu_inner.configure(bg=self.ov["fondo"])
+        if hasattr(self, "menu_canvas"):
+            self.menu_canvas.configure(bg=self.ov["fondo"])
+        if hasattr(self, "menu_barra"):
+            try:
+                self.menu_barra.configure(troughcolor=self.ov["fondo"], bg=self.ov["superficie"],
+                                         activebackground=self.ov["hover"],
+                                         highlightbackground=self.ov["borde"])
+            except Exception:
+                pass
         self.barra_wrap.configure(bg=self.ov["fondo"])
         self.fila_capsula.configure(bg=self.ov["fondo"])
         if hasattr(self, "frame_cont"):
@@ -1563,6 +1871,46 @@ class Pildora:
             pass
 
     # --- menú desplegable jerárquico Aquarius ▾ -----------------------------
+    def _al_redimensionar_menu(self, event=None):
+        try:
+            if event is not None and event.width and event.widget is self.menu_canvas:
+                self.menu_canvas.itemconfigure(self._menu_window, width=max(1, int(event.width)))
+        except Exception:
+            pass
+        self._actualizar_scroll_menu()
+
+    def _actualizar_scroll_menu(self):
+        try:
+            ancho = max(1, self.menu_inner.winfo_reqwidth(), self.menu_canvas.winfo_width())
+            alto = max(1, self.menu_inner.winfo_reqheight())
+            self.menu_canvas.configure(scrollregion=(0, 0, ancho, alto))
+        except Exception:
+            pass
+
+    def _al_rueda_menu(self, event):
+        try:
+            if getattr(event, "num", 0) == 4:
+                unidades = -3
+            elif getattr(event, "num", 0) == 5:
+                unidades = 3
+            else:
+                unidades = -int(int(getattr(event, "delta", 0) or 0) / 120)
+            if unidades:
+                self.menu_canvas.yview_scroll(unidades, "units")
+        except Exception:
+            pass
+        return "break"
+
+    def _vincular_rueda_menu(self, widget):
+        try:
+            widget.bind("<MouseWheel>", self._al_rueda_menu, add="+")
+            widget.bind("<Button-4>", self._al_rueda_menu, add="+")
+            widget.bind("<Button-5>", self._al_rueda_menu, add="+")
+            for hijo in widget.winfo_children():
+                self._vincular_rueda_menu(hijo)
+        except Exception:
+            pass
+
     def _clic_raiz(self, event):
         if event.widget in self.filas.values() or event.widget is getattr(self, "fila_sprint", None):
             return
@@ -1590,7 +1938,7 @@ class Pildora:
     def _agregar_cabecera_menu(self, titulo, subtitulo=""):
         ov = self.ov
         sup = ov.get("superficie", ov["fondo"])
-        cab = tk.Frame(self.menu, bg=sup, padx=14, pady=8)
+        cab = tk.Frame(self.menu_inner, bg=sup, padx=14, pady=8)
         cab.pack(fill="x")
         tk.Label(cab, text=titulo, fg=ov["texto"], bg=sup,
                  font=("Segoe UI", 10, "bold"), anchor="w").pack(side="left")
@@ -1601,7 +1949,7 @@ class Pildora:
     def _agregar_fila_estadistica(self, etiqueta, valor, clave=None, activo=False):
         ov = self.ov
         bg0 = ov.get("accent_soft", ov["hover"]) if activo else ov["fondo"]
-        fila = tk.Frame(self.menu, bg=bg0, cursor="hand2" if clave else "arrow")
+        fila = tk.Frame(self.menu_inner, bg=bg0, cursor="hand2" if clave else "arrow")
         fila.pack(fill="x", padx=6, pady=2)
         barra_izq = tk.Frame(fila, bg=ov["accent"] if activo else bg0, width=3)
         barra_izq.pack(side="left", fill="y", padx=(4, 6), pady=3)
@@ -1621,7 +1969,7 @@ class Pildora:
 
     def _agregar_item_menu(self, texto, cmd_fn, activo=False, swatch=None, sufijo=""):
         ov = self.ov
-        fila = tk.Frame(self.menu, bg=ov["fondo"], cursor="hand2")
+        fila = tk.Frame(self.menu_inner, bg=ov["fondo"], cursor="hand2")
         fila.pack(fill="x")
         widgets = [fila]
         if swatch is not None:
@@ -1663,11 +2011,16 @@ class Pildora:
         return lbl
 
     def _agregar_separador(self):
-        tk.Frame(self.menu, bg=self.ov["borde"], height=1).pack(fill="x", padx=8, pady=3)
+        tk.Frame(self.menu_inner, bg=self.ov["borde"], height=1).pack(fill="x", padx=8, pady=3)
 
     def _poblar_menu(self, vista):
         self.subvista = vista
-        for w in self.menu.winfo_children():
+        fraccion_scroll = 0.0
+        try:
+            fraccion_scroll = float(self.menu_canvas.yview()[0])
+        except Exception:
+            fraccion_scroll = 0.0
+        for w in self.menu_inner.winfo_children():
             if w is not self.fila_sprint:
                 w.destroy()
         self.filas = {}
@@ -1696,9 +2049,9 @@ class Pildora:
             meta_ses = max(1, int(d.get("meta_sesion") or 500))
             pct_hoy = min(999, int(round((pal_hoy * 100.0) / meta_ses)))
             self._agregar_fila_estadistica("Hoy / Meta diaria", "+%s / %s (%d %%)" % (fmt_num(pal_hoy), fmt_num(meta_ses), pct_hoy))
-            self._agregar_barra_grafica(self.menu, pal_hoy / float(meta_ses))
+            self._agregar_barra_grafica(self.menu_inner, pal_hoy / float(meta_ses))
             self._agregar_pills_horizontales(
-                self.menu,
+                self.menu_inner,
                 "POSICIÓN DE LA CÁPSULA",
                 [(POSICIONES_ETIQUETAS[p], lambda np=p: self._cambiar_posicion(np), self.posicion == p, None)
                  for p in POSICIONES_HUD],
@@ -1713,8 +2066,8 @@ class Pildora:
                 self._agregar_cabecera_menu("Sprint en curso", "En pausa" if paus else "Activo")
                 self._agregar_separador()
                 self._agregar_fila_estadistica("Progreso", txt_sp, activo=True)
-                self._agregar_barra_grafica(self.menu, ratio_sp)
-                self._agregar_pills_horizontales(self.menu, "CONTROLES", [
+                self._agregar_barra_grafica(self.menu_inner, ratio_sp)
+                self._agregar_pills_horizontales(self.menu_inner, "CONTROLES", [
                     ("▶ Reanudar" if paus else "⏸ Pausar", lambda: self._accion_menu({"accion": "sprint_pausar"}), False, None),
                     ("✓ Terminar", lambda: self._accion_menu({"accion": "sprint_terminar"}), True, None),
                     ("✕ Cancelar", lambda: self._accion_menu({"accion": "sprint_cancelar"}), False, self.ov.get("warn", "#FBBF24")),
@@ -1722,11 +2075,11 @@ class Pildora:
             else:
                 self._agregar_cabecera_menu("Sprint de escritura", "1 clic, sin cortes")
                 self._agregar_separador()
-                self._agregar_pills_horizontales(self.menu, "POR TIEMPO", [
+                self._agregar_pills_horizontales(self.menu_inner, "POR TIEMPO", [
                     (f"{m}m", lambda mm=m: self._accion_menu({"accion": "sprint_iniciar", "meta_min": mm, "meta_palabras": 0}), m == 25, None)
                     for m in (10, 15, 25, 45)
                 ])
-                self._agregar_pills_horizontales(self.menu, "POR PALABRAS", [
+                self._agregar_pills_horizontales(self.menu_inner, "POR PALABRAS", [
                     (fmt_num(p), lambda pp=p: self._accion_menu({"accion": "sprint_iniciar", "meta_min": 0, "meta_palabras": pp}), False, None)
                     for p in (250, 500, 1000)
                 ])
@@ -1850,6 +2203,16 @@ class Pildora:
             self._agregar_separador()
             self.filas["oculto"] = self._agregar_item_menu("Ocultar HUD", lambda: self.elegir("oculto"))
 
+        try:
+            self._vincular_rueda_menu(self.menu_inner)
+            self.root.update_idletasks()
+            self.menu_canvas.configure(height=max(1, self.menu_inner.winfo_reqheight()))
+            self._actualizar_scroll_menu()
+            if fraccion_scroll > 0:
+                self.menu_canvas.yview_moveto(max(0.0, min(1.0, fraccion_scroll)))
+        except Exception:
+            pass
+
     def _cambiar_vista(self, vista):
         self._poblar_menu(vista)
         self.colocar()
@@ -1933,6 +2296,36 @@ class Pildora:
         return ("%s de %s palabras" % (fmt_num(s), fmt_num(n)) if s
                 else "%s %s" % (fmt_num(n), plural(n, "palabra", "palabras")))
 
+    def _texto_sprint_actual(self, sp):
+        if not sp:
+            return "▸  Sprint"
+        if getattr(self, "_modo_ancho", "full") in ("micro", "compact", "medium"):
+            return formatear_chip_sprint_compacto(sp)
+        txt_raw, _ratio, paus = formatear_chip_sprint(sp)
+        if paus:
+            return "⏸  " + txt_raw.lstrip("⏸ ").strip()
+        return "●  " + txt_raw.lstrip("⏱🎯 ").strip()
+
+    def _configurar_texto_sprint(self, forzar=False):
+        btn_sp = getattr(self, "btn_sprint", None)
+        if btn_sp is None or not self.datos:
+            return False
+        sp = self.datos.get("sprint")
+        txt_sp = self._texto_sprint_actual(sp)
+        fg, bg = self._estilo_sprint_actual()
+        txt_ctl, accion_ctl, _cancelar = controles_sprint(sp)
+        self._accion_ctl_sprint = accion_ctl
+        cambiado = bool(forzar or txt_sp != getattr(self, "ultimo_sprint_texto", None))
+        if cambiado:
+            self.ultimo_sprint_texto = txt_sp
+            btn_sp.configure(text=txt_sp, fg=fg, bg=bg)
+        ctl = getattr(self, "btn_sprint_ctl", None)
+        if ctl is not None and txt_ctl:
+            if cambiado or ctl.cget("text") != txt_ctl:
+                ctl.configure(text=txt_ctl, fg=fg, bg=bg)
+                cambiado = True
+        return cambiado
+
     def _actualizar_sprint_chip(self, forzar=False):
         btn_sp = getattr(self, "btn_sprint", None)
         if btn_sp is None or not self.datos:
@@ -1944,13 +2337,7 @@ class Pildora:
                 btn_sp.pack(side="left", padx=1, before=self.sep_2)
         elif btn_sp.winfo_manager():
             btn_sp.pack_forget()
-        txt_raw, _ratio, paus = formatear_chip_sprint(sp)
-        if not sp:
-            txt_sp = "▸  Sprint"
-        elif paus:
-            txt_sp = "⏸  " + txt_raw.lstrip("⏸ ").strip()
-        else:
-            txt_sp = "●  " + txt_raw.lstrip("⏱🎯 ").strip()
+        txt_sp = self._texto_sprint_actual(sp)
         txt_ctl, accion_ctl, _cancelar = controles_sprint(sp)
         self._accion_ctl_sprint = accion_ctl
         ctl = getattr(self, "btn_sprint_ctl", None)
@@ -1965,11 +2352,9 @@ class Pildora:
                 ctl.pack_forget()
                 self.btn_sprint_cancel.pack_forget()
                 self._ctl_sprint_visible = False
-        fg, bg = self._estilo_sprint_actual()
-        if forzar or txt_sp != getattr(self, "ultimo_sprint_texto", None) or btn_sp.cget("fg") != fg or btn_sp.cget("bg") != bg:
-            self.ultimo_sprint_texto = txt_sp
-            btn_sp.configure(text=txt_sp, fg=fg, bg=bg)
-            self.colocar()
+        if self._configurar_texto_sprint(forzar=forzar):
+            if not getattr(self, "_colocando", False):
+                self.colocar()
         elif sp:
             self._dibujar_progreso()
 
@@ -1986,7 +2371,8 @@ class Pildora:
         if forzar or txt_gd != getattr(self, "ultimo_gdocs_texto", None) or btn_gd.cget("fg") != fg or btn_gd.cget("bg") != bg:
             self.ultimo_gdocs_texto = txt_gd
             btn_gd.configure(text=txt_gd, fg=fg, bg=bg)
-            self.colocar()
+            if not getattr(self, "_colocando", False):
+                self.colocar()
 
     def refrescar_texto(self):
         if not self.datos:

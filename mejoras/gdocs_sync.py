@@ -827,6 +827,61 @@ def resumen_estado_para_hud(clave_local, base_dir=None):
 
 # ------------------------------------------------------------------ Interfaz Tkinter (Win10 nativo)
 
+class RastreadorOperaciones:
+    """Una sola operación de Google Docs activa por ventana gestora."""
+
+    def __init__(self):
+        self._siguiente = 0
+        self.activa = False
+        self.accion = ""
+        self.id_actual = None
+        self.inicio_ts = 0.0
+
+    def iniciar(self, accion):
+        if self.activa:
+            return None
+        self._siguiente += 1
+        self.activa = True
+        self.accion = str(accion or "")
+        self.id_actual = self._siguiente
+        self.inicio_ts = time.time()
+        return self.id_actual
+
+    def terminar(self, op_id):
+        if not self.activa or op_id is None or str(op_id) != str(self.id_actual):
+            return False
+        self.activa = False
+        self.accion = ""
+        self.id_actual = None
+        self.inicio_ts = 0.0
+        return True
+
+
+def es_respuesta_final(respuesta, op_id):
+    """True solo para la respuesta final correlacionada con la operación activa."""
+    if not isinstance(respuesta, dict) or op_id is None:
+        return False
+    if str(respuesta.get("op_id")) != str(op_id):
+        return False
+    if respuesta.get("pendiente"):
+        return False
+    mensaje = str(respuesta.get("mensaje") or "")
+    if mensaje.startswith("Sincronizando") or mensaje.startswith("Creando Google Doc"):
+        return False
+    return True
+
+
+def leer_respuesta_si_final(ruta_resp, op_id):
+    if not ruta_resp:
+        return None
+    try:
+        with open(ruta_resp, encoding="utf-8") as f:
+            datos = json.load(f)
+    except Exception:
+        return None
+    return datos if es_respuesta_final(datos, op_id) else None
+
+
 def _enviar_cmd(ruta_cmd, payload):
     if not ruta_cmd:
         return
@@ -839,7 +894,7 @@ class GoogleDocsSyncUI:
     """Gestor de cuenta OAuth, vínculos y sincronización con Google Docs (Windows 10 nativo)."""
 
     def __init__(self, root, doc_key="", doc_titulo="Sin título", ruta_cmd=None, base_dir=None,
-                 modo="gestor", oscuro=True, _http_fn=None):
+                 modo="gestor", oscuro=True, _http_fn=None, ruta_resp=None):
         import tkinter as tk
         from tkinter import filedialog, messagebox, ttk
 
@@ -852,6 +907,17 @@ class GoogleDocsSyncUI:
         self.doc_key = doc_key
         self.doc_titulo = doc_titulo or "Sin título"
         self.ruta_cmd = ruta_cmd
+        if ruta_resp:
+            self.ruta_resp = ruta_resp
+        elif ruta_cmd:
+            self.ruta_resp = os.path.join(os.path.dirname(os.path.abspath(ruta_cmd)), "aquarius-resp.json")
+        else:
+            self.ruta_resp = None
+        self._vivo = True
+        self._tracker = RastreadorOperaciones()
+        self._op_actual = None
+        self._poll_job = None
+        self._botones_mutables = []
         self.base_dir = base_dir
         self.modo = modo
         self.oscuro = bool(oscuro)
@@ -876,6 +942,11 @@ class GoogleDocsSyncUI:
 
         self._construir()
         self._refrescar_estado()
+        try:
+            self.root.protocol("WM_DELETE_WINDOW", self._al_cerrar)
+        except Exception:
+            pass
+        self._programar_poll_resp()
         if self.modo == "gestor" and cargar_token(self.base_dir):
             self.root.after(120, self._cargar_lista_docs)
 
@@ -891,7 +962,115 @@ class GoogleDocsSyncUI:
         )
         b.bind("<Enter>", lambda _e, w=b: w.configure(bg=c["hover"]))
         b.bind("<Leave>", lambda _e, w=b, bg_base=bg0: w.configure(bg=bg_base))
+        self._botones_mutables.append(b)
         return b
+
+    def _ventana_viva(self):
+        if not getattr(self, "_vivo", True):
+            return False
+        try:
+            return bool(self.root.winfo_exists())
+        except Exception:
+            return False
+
+    def _al_cerrar(self):
+        self._vivo = False
+        if getattr(self, "_poll_job", None):
+            try:
+                self.root.after_cancel(self._poll_job)
+            except Exception:
+                pass
+            self._poll_job = None
+        try:
+            self.root.destroy()
+        except Exception:
+            pass
+
+    def _despachar_ui(self, fn):
+        if not self._ventana_viva():
+            return
+        try:
+            self.root.after(0, fn)
+        except Exception:
+            pass
+
+    def _set_ocupado(self, ocupado):
+        for b in getattr(self, "_botones_mutables", []):
+            try:
+                b.configure(state="disabled" if ocupado else "normal")
+            except Exception:
+                pass
+
+    def _iniciar_operacion(self, accion, mensaje):
+        op_id = self._tracker.iniciar(accion)
+        if op_id is None:
+            if self._ventana_viva() and hasattr(self, "lbl_pie"):
+                self.lbl_pie.configure(text="Ya hay una operación de Google Docs en curso; espera a que termine.")
+            return None
+        self._op_actual = op_id
+        self._set_ocupado(True)
+        if mensaje and self._ventana_viva() and hasattr(self, "lbl_pie"):
+            self.lbl_pie.configure(text=mensaje)
+        return op_id
+
+    def _terminar_operacion(self, op_id, mensaje=None, refrescar=False):
+        if op_id is None:
+            return False
+        if not self._tracker.terminar(op_id):
+            return False
+        if self._op_actual == op_id:
+            self._op_actual = None
+        self._set_ocupado(False)
+        if self._ventana_viva():
+            if refrescar:
+                self._refrescar_estado()
+            if mensaje and hasattr(self, "lbl_pie"):
+                self.lbl_pie.configure(text=mensaje)
+        return True
+
+    def _enviar_cmd_op(self, op_id, payload):
+        p = dict(payload)
+        if op_id is not None:
+            p["op_id"] = op_id
+        _enviar_cmd(self.ruta_cmd, p)
+
+    def _programar_poll_resp(self):
+        if not getattr(self, "ruta_resp", None) or not self._vivo:
+            return
+        try:
+            self._poll_job = self.root.after(300, self._poll_resp)
+        except Exception:
+            self._poll_job = None
+
+    def _poll_resp(self):
+        self._poll_job = None
+        if not self._ventana_viva():
+            return
+        op_id = self._op_actual
+        accion = self._tracker.accion if self._tracker.activa else ""
+        if op_id is not None and accion in ("crear", "sincronizar", "vincular", "abrir", "resolver"):
+            res = leer_respuesta_si_final(self.ruta_resp, op_id)
+            if res is not None:
+                self._al_recibir_respuesta_bridge(res)
+            elif time.time() - self._tracker.inicio_ts > 120:
+                self._terminar_operacion(
+                    op_id,
+                    mensaje="Writer no respondió a tiempo. Revisa el HUD y vuelve a intentarlo.",
+                    refrescar=True)
+        self._programar_poll_resp()
+
+    def _al_recibir_respuesta_bridge(self, res):
+        if not self._ventana_viva():
+            return
+        op_id = self._op_actual
+        accion = self._tracker.accion if self._tracker.activa else ""
+        ok = bool(res.get("ok"))
+        mensaje = str(res.get("mensaje") or ("Listo." if ok else "Error de sincronización."))
+        self._terminar_operacion(op_id, mensaje=mensaje, refrescar=True)
+        if accion == "resolver" and ok:
+            self._al_cerrar()
+        elif ok and accion in ("crear", "vincular") and self.modo == "gestor":
+            self._cargar_lista_docs()
 
     def _construir(self):
         tk = self.tk
@@ -933,6 +1112,7 @@ class GoogleDocsSyncUI:
                                       relief="flat", padx=11, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
                                       command=self._conectar_google)
         self.btn_conectar.pack(side="left", padx=(0, 5))
+        self._botones_mutables.append(self.btn_conectar)
         self._btn(f_ab, "Guía OAuth", self._mostrar_guia_oauth, padx=9).pack(side="left", padx=(0, 5))
         self.btn_desconectar = self._btn(f_ab, "Desconectar", self._desconectar, fg=c["err"], padx=10)
         self.btn_desconectar.pack(side="right")
@@ -957,9 +1137,11 @@ class GoogleDocsSyncUI:
 
         f_db = tk.Frame(p_doc, bg=c["panel"])
         f_db.pack(fill="x")
-        tk.Button(f_db, text="Crear nuevo Google Doc y vincular", bg=c["accent"], fg="#FFFFFF",
-                  relief="flat", padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
-                  command=self._crear_y_vincular).pack(side="left", padx=(0, 6))
+        self.btn_crear = tk.Button(f_db, text="Crear nuevo Google Doc y vincular", bg=c["accent"], fg="#FFFFFF",
+                                   relief="flat", padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
+                                   command=self._crear_y_vincular)
+        self.btn_crear.pack(side="left", padx=(0, 6))
+        self._botones_mutables.append(self.btn_crear)
         self._btn(f_db, "Sincronizar ahora", self._sincronizar_ahora).pack(side="left", padx=(0, 6))
         self._btn(f_db, "Abrir en navegador", self._abrir_web).pack(side="left", padx=(0, 6))
         self._btn(f_db, "Desvincular", self._desvincular, fg=c["muted"]).pack(side="right")
@@ -995,9 +1177,11 @@ class GoogleDocsSyncUI:
         f_lb = tk.Frame(p_lib, bg=c["panel"])
         f_lb.pack(fill="x")
         self._btn(f_lb, "Vincular este Google Doc al documento actual", self._vincular_seleccionado).pack(side="left", padx=(0, 6))
-        tk.Button(f_lb, text="Descargar y abrir en Writer", bg=c["accent"], fg="#FFFFFF",
-                  relief="flat", padx=12, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
-                  command=self._abrir_seleccionado_en_writer).pack(side="left")
+        self.btn_descargar = tk.Button(f_lb, text="Descargar y abrir en Writer", bg=c["accent"], fg="#FFFFFF",
+                                       relief="flat", padx=12, pady=4, cursor="hand2", font=("Segoe UI", 9, "bold"),
+                                       command=self._abrir_seleccionado_en_writer)
+        self.btn_descargar.pack(side="left")
+        self._botones_mutables.append(self.btn_descargar)
 
         self.lbl_pie = tk.Label(marco, text="Listo.", bg=c["bg"], fg=c["muted"], font=("Segoe UI", 8), anchor="w")
         self.lbl_pie.pack(fill="x", padx=8, pady=(0, 4))
@@ -1021,23 +1205,38 @@ class GoogleDocsSyncUI:
         ).pack(fill="x", pady=(8, 12))
         fb = tk.Frame(p, bg=c["panel"])
         fb.pack(fill="x")
-        tk.Button(fb, text="Subir versión de Writer → Google Docs", bg=c["accent"], fg="#FFFFFF",
-                  relief="flat", padx=10, pady=5, cursor="hand2", font=("Segoe UI", 9, "bold"),
-                  command=lambda: self._resolver("push")).pack(fill="x", pady=3)
-        tk.Button(fb, text="Bajar versión de Google Docs → Writer (con respaldo)", bg="#262C36" if self.oscuro else "#E5E7EB",
-                  fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
-                  padx=10, pady=5, cursor="hand2", font=("Segoe UI", 9),
-                  command=lambda: self._resolver("pull")).pack(fill="x", pady=3)
+        self.btn_resolver_push = tk.Button(fb, text="Subir versión de Writer → Google Docs", bg=c["accent"], fg="#FFFFFF",
+                                           relief="flat", padx=10, pady=5, cursor="hand2", font=("Segoe UI", 9, "bold"),
+                                           command=lambda: self._resolver("push"))
+        self.btn_resolver_push.pack(fill="x", pady=3)
+        self._botones_mutables.append(self.btn_resolver_push)
+        self.btn_resolver_pull = tk.Button(fb, text="Bajar versión de Google Docs → Writer (con respaldo)", bg="#262C36" if self.oscuro else "#E5E7EB",
+                                           fg=c["fg"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
+                                           padx=10, pady=5, cursor="hand2", font=("Segoe UI", 9),
+                                           command=lambda: self._resolver("pull"))
+        self.btn_resolver_pull.pack(fill="x", pady=3)
+        self._botones_mutables.append(self.btn_resolver_pull)
         tk.Button(fb, text="Abrir Google Doc en el navegador", bg="#262C36" if self.oscuro else "#E5E7EB",
                   fg=c["muted"], relief="flat", highlightbackground=c["borde"], highlightthickness=1,
                   padx=10, pady=4, cursor="hand2", font=("Segoe UI", 9),
                   command=self._abrir_web).pack(fill="x", pady=3)
+        self.lbl_pie = tk.Label(marco, text="Elige una versión para resolver el conflicto.", bg=c["bg"],
+                                fg=c["muted"], font=("Segoe UI", 8), anchor="w")
+        self.lbl_pie.pack(fill="x", padx=8, pady=(0, 4))
 
     def _resolver(self, direccion):
-        _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_resolver_conflicto", "direccion": direccion})
-        self.root.destroy()
+        if not self.ruta_cmd:
+            if hasattr(self, "lbl_pie"):
+                self.lbl_pie.configure(text="Sin puente con Writer: abre el conflicto desde Writer para resolverlo.")
+            return
+        op_id = self._iniciar_operacion("resolver", "Resolviendo conflicto con Google Docs…")
+        if op_id is None:
+            return
+        self._enviar_cmd_op(op_id, {"accion": "gdocs_resolver_conflicto", "direccion": direccion})
 
     def _refrescar_estado(self):
+        if not self._ventana_viva():
+            return
         est = resumen_estado_para_hud(self.doc_key, self.base_dir)
         if est["conectado"]:
             em = est["email"] or "Cuenta conectada"
@@ -1133,25 +1332,34 @@ class GoogleDocsSyncUI:
             self.messagebox.showerror("JSON inválido", str(e), parent=self.root)
 
     def _conectar_google(self):
+        if self._tracker.activa:
+            self.lbl_pie.configure(text="Ya hay una operación de Google Docs en curso; espera a que termine.")
+            return
         if not cargar_client_config(self.base_dir):
             self.messagebox.showwarning("Falta client_secret.json",
                                         "Primero importa tu archivo client_secret.json de Google Cloud.",
                                         parent=self.root)
             return
-        self.lbl_pie.configure(text="Abriendo navegador para autorizar acceso a Google Docs…")
-        self.btn_conectar.configure(state="disabled")
+        op_id = self._iniciar_operacion("conectar", "Abriendo navegador para autorizar acceso a Google Docs…")
+        if op_id is None:
+            return
 
         def _hilo():
             try:
                 tok = conectar_oauth_navegador(base_dir=self.base_dir, _http_fn=self._http_fn)
-                self.root.after(0, lambda: self._tras_oauth(True, tok.get("email") or "conectado"))
+                self._despachar_ui(lambda: self._tras_oauth(True, tok.get("email") or "conectado", op_id))
             except Exception as exc:
-                self.root.after(0, lambda m=str(exc): self._tras_oauth(False, m))
+                self._despachar_ui(lambda m=str(exc): self._tras_oauth(False, m, op_id))
 
         threading.Thread(target=_hilo, daemon=True).start()
 
-    def _tras_oauth(self, ok, info):
-        self.btn_conectar.configure(state="normal")
+    def _tras_oauth(self, ok, info, op_id=None):
+        if not self._ventana_viva():
+            return
+        if op_id is not None:
+            self._terminar_operacion(op_id)
+        else:
+            self._set_ocupado(False)
         self._refrescar_estado()
         if ok:
             self.lbl_pie.configure(text=f"Conectado con Google: {info}")
@@ -1162,29 +1370,43 @@ class GoogleDocsSyncUI:
             self.messagebox.showerror("Error OAuth", info, parent=self.root)
 
     def _desconectar(self):
+        if self._tracker.activa:
+            self.lbl_pie.configure(text="Espera a que termine la operación en curso.")
+            return
         desconectar_cuenta(self.base_dir)
         self._refrescar_estado()
         self.docs_remotos = []
-        self.listbox.delete(0, "end")
+        if hasattr(self, "listbox"):
+            self.listbox.delete(0, "end")
         _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_refrescar_estado"})
         self.lbl_pie.configure(text="Cuenta de Google desconectada.")
 
     def _toggle_autosync(self):
+        if self._tracker.activa:
+            self._refrescar_estado()
+            return
         val = bool(self.var_autosave.get())
         actualizar_config_sync({"auto_sync_on_save": val}, self.base_dir)
         _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_toggle_autosync", "valor": val})
         self.lbl_pie.configure(text="Auto-sync al guardar " + ("activado." if val else "desactivado."))
 
     def _crear_y_vincular(self):
-        _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_vincular_nuevo"})
-        self.lbl_pie.configure(text="Creando y vinculando Google Doc desde Writer…")
-        self.root.after(1500, self._refrescar_estado)
-        self.root.after(1700, self._cargar_lista_docs)
+        if not self.ruta_cmd:
+            self.lbl_pie.configure(text="Sin puente con Writer: abre este gestor desde Writer para crear el documento.")
+            return
+        op_id = self._iniciar_operacion("crear", "Creando y vinculando Google Doc desde Writer…")
+        if op_id is None:
+            return
+        self._enviar_cmd_op(op_id, {"accion": "gdocs_vincular_nuevo"})
 
     def _sincronizar_ahora(self):
-        _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_sincronizar_ahora"})
-        self.lbl_pie.configure(text="Sincronizando documento con Google Docs…")
-        self.root.after(1500, self._refrescar_estado)
+        if not self.ruta_cmd:
+            self.lbl_pie.configure(text="Sin puente con Writer: abre este gestor desde Writer para sincronizar.")
+            return
+        op_id = self._iniciar_operacion("sincronizar", "Sincronizando documento con Google Docs…")
+        if op_id is None:
+            return
+        self._enviar_cmd_op(op_id, {"accion": "gdocs_sincronizar_ahora"})
 
     def _abrir_web(self):
         vin = obtener_vinculo(self.doc_key, self.base_dir)
@@ -1197,36 +1419,50 @@ class GoogleDocsSyncUI:
             webbrowser.open("https://docs.google.com")
 
     def _desvincular(self):
+        if self._tracker.activa:
+            self.lbl_pie.configure(text="Espera a que termine la operación en curso.")
+            return
         if eliminar_vinculo(self.doc_key, self.base_dir):
             self._refrescar_estado()
             _enviar_cmd(self.ruta_cmd, {"accion": "gdocs_refrescar_estado"})
             self.lbl_pie.configure(text="Vínculo eliminado (el archivo en Google Docs no se borra).")
 
     def _cargar_lista_docs(self):
+        if self._tracker.activa:
+            if hasattr(self, "lbl_pie"):
+                self.lbl_pie.configure(text="Ya hay una operación de Google Docs en curso; espera a que termine.")
+            return
         if not cargar_token(self.base_dir):
+            if hasattr(self, "lbl_pie"):
+                self.lbl_pie.configure(text="Conecta tu cuenta de Google para listar tus documentos.")
             return
         q = self.var_filtro.get().strip() if hasattr(self, "var_filtro") else ""
-        self.lbl_pie.configure(text="Cargando lista de Google Docs…")
+        op_id = self._iniciar_operacion("listar", "Cargando lista de Google Docs…")
+        if op_id is None:
+            return
 
         def _hilo():
             try:
                 files = listar_google_docs(query=q, limit=30, base_dir=self.base_dir, _http_fn=self._http_fn)
-                self.root.after(0, lambda fs=files: self._poblar_lista(fs, None))
+                self._despachar_ui(lambda fs=files: self._poblar_lista(fs, None, op_id))
             except Exception as exc:
-                self.root.after(0, lambda m=str(exc): self._poblar_lista([], m))
+                self._despachar_ui(lambda m=str(exc): self._poblar_lista([], m, op_id))
 
         threading.Thread(target=_hilo, daemon=True).start()
 
-    def _poblar_lista(self, files, err):
+    def _poblar_lista(self, files, err, op_id=None):
+        if not self._ventana_viva():
+            return
         if err:
-            self.lbl_pie.configure(text="No pude listar Google Docs: " + err)
+            self._terminar_operacion(op_id, mensaje="No pude listar Google Docs: " + err)
             return
         self.docs_remotos = files
-        self.listbox.delete(0, "end")
-        for f in files:
-            mt = str(f.get("modifiedTime") or "")[:16].replace("T", " ")
-            self.listbox.insert("end", f"{f.get('name', 'Sin título')}   ({mt})")
-        self.lbl_pie.configure(text=f"{len(files)} documento(s) de Google Docs cargados.")
+        if hasattr(self, "listbox"):
+            self.listbox.delete(0, "end")
+            for f in files:
+                mt = str(f.get("modifiedTime") or "")[:16].replace("T", " ")
+                self.listbox.insert("end", f"{f.get('name', 'Sin título')}   ({mt})")
+        self._terminar_operacion(op_id, mensaje=f"{len(files)} documento(s) de Google Docs cargados.")
 
     def _doc_seleccionado(self):
         sel = self.listbox.curselection()
@@ -1242,27 +1478,36 @@ class GoogleDocsSyncUI:
         if not f:
             self.messagebox.showinfo("Selecciona un documento", "Elige un Google Doc de la lista primero.", parent=self.root)
             return
-        _enviar_cmd(self.ruta_cmd, {
+        if not self.ruta_cmd:
+            self.lbl_pie.configure(text="Sin puente con Writer: abre este gestor desde Writer para vincular.")
+            return
+        op_id = self._iniciar_operacion("vincular", f"Vinculando con «{f.get('name', '')}» y sincronizando…")
+        if op_id is None:
+            return
+        self._enviar_cmd_op(op_id, {
             "accion": "gdocs_vincular_existente",
             "doc_id": f["id"],
             "doc_title": f.get("name", ""),
             "doc_url": f.get("webViewLink", ""),
         })
-        self.lbl_pie.configure(text=f"Vinculado con «{f.get('name', '')}». Sincronizando…")
-        self.root.after(1400, self._refrescar_estado)
 
     def _abrir_seleccionado_en_writer(self):
         f = self._doc_seleccionado()
         if not f:
             self.messagebox.showinfo("Selecciona un documento", "Elige un Google Doc de la lista primero.", parent=self.root)
             return
-        _enviar_cmd(self.ruta_cmd, {
+        if not self.ruta_cmd:
+            self.lbl_pie.configure(text="Sin puente con Writer: abre este gestor desde Writer para descargar el documento.")
+            return
+        op_id = self._iniciar_operacion("abrir", f"Descargando y abriendo «{f.get('name', '')}» en Writer…")
+        if op_id is None:
+            return
+        self._enviar_cmd_op(op_id, {
             "accion": "gdocs_abrir_en_writer",
             "doc_id": f["id"],
             "doc_title": f.get("name", ""),
             "doc_url": f.get("webViewLink", ""),
         })
-        self.lbl_pie.configure(text=f"Descargando y abriendo «{f.get('name', '')}» en Writer…")
 
 
 def main(argv=None):
@@ -1271,6 +1516,7 @@ def main(argv=None):
     ap.add_argument("--doc-key", default="")
     ap.add_argument("--doc-titulo", default="Sin título")
     ap.add_argument("--cmd", default="")
+    ap.add_argument("--resp", default="")
     ap.add_argument("--base-dir", default="")
     ap.add_argument("--oscuro", default="1")
     a = ap.parse_args(argv)
@@ -1292,6 +1538,7 @@ def main(argv=None):
         doc_key=a.doc_key,
         doc_titulo=a.doc_titulo,
         ruta_cmd=a.cmd or None,
+        ruta_resp=a.resp or None,
         base_dir=a.base_dir or None,
         modo=a.modo,
         oscuro=str(a.oscuro) != "0",

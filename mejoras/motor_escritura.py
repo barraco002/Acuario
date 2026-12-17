@@ -3441,7 +3441,7 @@ _CONTADOR_ESTADO = _singleton_proceso("contador_estado", lambda: {
     "palette_nonce": 0, "retarget_nonce": 0, "pal_inicio_sesion": None, "ts_inicio_sesion": 0.0,
     "datos_dir": "", "ultimo_doc": "", "puente": None,
     "oculto_manual": False, "gdocs_estado_override": None, "gdocs_poller": None,
-    "gdocs_sync_en_curso": False,
+    "gdocs_sync_en_curso": False, "gdocs_op_id_actual": None,
 })
 import threading as _threading_contador
 _CONTADOR_LOCK = _singleton_proceso("contador_lock", _threading_contador.Lock)
@@ -3889,14 +3889,30 @@ class _EscuchaContador(*_CONTADOR_BASES):
 
         paginas = 0
         doc_rect = None
+        page_geometry = None
         try:
             if ctrl is not None:
                 paginas = int(ctrl.getPropertyValue("PageCount"))
                 ps = ctrl.getFrame().getContainerWindow().getPosSize()
                 if ps.Width > 0 and ps.Height > 0:
                     doc_rect = [int(ps.X), int(ps.Y), int(ps.Width), int(ps.Height)]
+                    # En ViewData: campo 3 = pan horizontal y campo 5 = ancho visible,
+                    # ambos en twips (medición local documentada en el informe de experiencia).
+                    vd = ctrl.getViewData()
+                    campos_vd = [int(x) for x in str(vd).split(";")]
+                    if len(campos_vd) >= 6 and campos_vd[5] > 0:
+                        estilo_pagina = ctrl.getViewCursor().PageStyleName
+                        ancho_pagina = int(doc.StyleFamilies.getByName("PageStyles")
+                                           .getByName(estilo_pagina).Width)
+                        if ancho_pagina > 0:
+                            page_geometry = {
+                                "view_rect": list(doc_rect),
+                                "page_width_100mm": ancho_pagina,
+                                "visible_width_twips": campos_vd[5],
+                                "scroll_x_twips": campos_vd[3],
+                            }
         except Exception:
-            paginas = 0
+            page_geometry = None
         _rango_c, sel_txt = _obtener_seleccion(doc)
         sin_esp = None
         sel_sin = None
@@ -3989,6 +4005,7 @@ class _EscuchaContador(*_CONTADOR_BASES):
                  "palette_nonce": int(_CONTADOR_ESTADO.get("palette_nonce", 0)),
                  "retarget_nonce": int(_CONTADOR_ESTADO.get("retarget_nonce", 0)),
                  "doc_rect": doc_rect,
+                 "page_geometry": page_geometry,
                  "documento": self._doc_titulo}
         if gen != self._generacion or doc is not self.doc or self._cerrado:
             return
@@ -4310,11 +4327,31 @@ def _datos_dir_actual(datos_dir=""):
     return os.path.join(udir, "datos") if udir else tempfile.gettempdir()
 
 
+def _marcar_respuesta_cmd(cmd, res):
+    """Correlaciona la respuesta inmediata del puente con la operación de la UI."""
+    out = dict(res or {})
+    if cmd.get("op_id") is not None:
+        out["op_id"] = cmd.get("op_id")
+    if cmd.get("nonce"):
+        out["nonce"] = cmd.get("nonce")
+    out.setdefault("accion", cmd.get("accion", ""))
+    mensaje = str(out.get("mensaje") or "")
+    if cmd.get("accion") in ("gdocs_sincronizar_ahora", "gdocs_vincular_nuevo",
+                             "gdocs_vincular_existente", "gdocs_resolver_conflicto") and (
+            mensaje.startswith("Sincronizando") or mensaje.startswith("Creando Google Doc")):
+        out["pendiente"] = True
+    return out
+
+
 def _emitir_resp_hud(payload):
     try:
         ddir = _datos_dir_actual()
         if not ddir:
             return
+        payload = dict(payload or {})
+        op_id_actual = _CONTADOR_ESTADO.get("gdocs_op_id_actual")
+        if op_id_actual is not None and "op_id" not in payload and str(payload.get("mensaje") or "").startswith("☁"):
+            payload["op_id"] = op_id_actual
         hp = _importar_modulo_local("herramientas_prosa")
         if hp:
             hp._atomico_escribir_json(os.path.join(ddir, "aquarius-resp.json"), payload)
@@ -4635,7 +4672,7 @@ def abrir_auditor_prosa(doc=None, datos_dir=""):
         if ug and et:
             ws = ug.cargar_estado_workspace(_user_dir_actual())
             t = et.resolver_tema(ws.get("theme", "word_gris_oscuro"))
-            if int(t.get("application_appearance", 2)) == 1:
+            if et.apariencia_efectiva(ws, t) == 1:
                 args.append("--claro")
     except Exception:
         pass
@@ -5087,10 +5124,13 @@ def cambiar_tema_powerhouse(doc=None, tema_id="word_gris_oscuro", datos_dir=""):
     ws = ug.cargar_estado_workspace(udir)
     actual_obj = et.resolver_tema(ws.get("theme", "word_gris_oscuro"))
     nuevo_obj = et.resolver_tema(tema_id)
+    apar_actual = et.apariencia_efectiva(ws, actual_obj)
     ws["theme"] = tema_id
     ug.escribir_estado_workspace(udir, ws)
+    apar_nueva = et.apariencia_efectiva(ws, nuevo_obj)
+    icono_efectivo = et.icono_efectivo(ws, nuevo_obj)
 
-    mismo_cromo = int(actual_obj.get("application_appearance", 2)) == int(nuevo_obj.get("application_appearance", 2))
+    mismo_cromo = apar_actual == apar_nueva
     # Aplicar esquema en configuración UNO en vivo
     try:
         cs_set = _servicio("com.sun.star.configuration.ConfigurationProvider").createInstanceWithArguments(
@@ -5127,7 +5167,7 @@ def cambiar_tema_powerhouse(doc=None, tema_id="word_gris_oscuro", datos_dir=""):
             "com.sun.star.configuration.ConfigurationUpdateAccess",
             (_pv("nodepath", "/org.openoffice.Office.Common/Misc"),),
         )
-        misc.setPropertyValue("SymbolStyle", nuevo_obj.get("symbol_style", "colibre_dark_svg"))
+        misc.setPropertyValue("SymbolStyle", icono_efectivo)
         misc.commitChanges()
     except Exception:
         pass
@@ -5368,11 +5408,12 @@ def gdocs_abrir_gestor(doc=None, modo="gestor"):
         if ug and et:
             ws = ug.cargar_estado_workspace(_user_dir_actual())
             t = et.resolver_tema(ws.get("theme", "word_gris_oscuro"))
-            oscuro = "1" if int(t.get("application_appearance", 2)) == 2 else "0"
+            oscuro = "1" if et.apariencia_efectiva(ws, t) == 2 else "0"
     except Exception:
         pass
     return _lanzar_script_ui("gdocs_sync.py", [
-        "--modo", modo, "--doc-key", clave, "--doc-titulo", titulo, "--cmd", cmd_path, "--oscuro", oscuro
+        "--modo", modo, "--doc-key", clave, "--doc-titulo", titulo, "--cmd", cmd_path,
+        "--resp", os.path.join(ddir, "aquarius-resp.json"), "--oscuro", oscuro
     ])
 
 
@@ -5386,10 +5427,17 @@ def gdocs_crear_y_vincular(doc=None):
     if not gd.cargar_token():
         gdocs_abrir_gestor(d)
         return "Conecta tu cuenta de Google en el gestor."
-    clave = _clave_doc_gdocs(d)
-    titulo = re.sub(r"\.(odt|docx|md)$", "", str(getattr(d, "Title", "") or "Sin título"), flags=re.I)
-    docx_bytes = _exportar_docx_limpio_bytes(d)
-    sha_cont = _sha256_contenido_doc(d)
+    if _CONTADOR_ESTADO.get("gdocs_sync_en_curso"):
+        return "Sincronización ya en curso."
+    _CONTADOR_ESTADO["gdocs_sync_en_curso"] = True
+    try:
+        clave = _clave_doc_gdocs(d)
+        titulo = re.sub(r"\.(odt|docx|md)$", "", str(getattr(d, "Title", "") or "Sin título"), flags=re.I)
+        docx_bytes = _exportar_docx_limpio_bytes(d)
+        sha_cont = _sha256_contenido_doc(d)
+    except Exception:
+        _CONTADOR_ESTADO["gdocs_sync_en_curso"] = False
+        raise
     _CONTADOR_ESTADO["gdocs_estado_override"] = "sincronizando"
     esc = _CONTADOR_ESTADO.get("listener")
     if esc is not None:
@@ -5415,6 +5463,7 @@ def gdocs_crear_y_vincular(doc=None):
         except Exception as exc:
             _emitir_resp_hud({"ok": False, "mensaje": "☁ Error: " + str(exc)[:40]})
         finally:
+            _CONTADOR_ESTADO["gdocs_sync_en_curso"] = False
             _CONTADOR_ESTADO["gdocs_estado_override"] = None
             _despachar_en_principal(lambda: _CONTADOR_ESTADO.get("listener") and _CONTADOR_ESTADO["listener"]._emitir_seguro())
 
@@ -5646,7 +5695,9 @@ class _PuenteComandos:
 
     def _despachar(self, cmd):
         def _ejecutar():
-            res = self._procesar_cmd(cmd)
+            if str(cmd.get("accion") or "").startswith("gdocs_"):
+                _CONTADOR_ESTADO["gdocs_op_id_actual"] = cmd.get("op_id")
+            res = _marcar_respuesta_cmd(cmd, self._procesar_cmd(cmd))
             try:
                 hp = _importar_modulo_local("herramientas_prosa")
                 if hp and self.ruta_resp:
@@ -5798,6 +5849,7 @@ class _PuenteComandos:
                 est = cmd.get("estado") or {}
                 udir = _user_dir_actual()
                 ug = _importar_modulo_local("ui_guard")
+                et = _importar_modulo_local("estudio_temas")
                 if ug and udir:
                     prev = ug.cargar_estado_workspace(udir)
                     ug.escribir_estado_workspace(udir, est)
@@ -5806,6 +5858,13 @@ class _PuenteComandos:
                         return recarga_segura_perfil(udir)
                     if est.get("theme") != prev.get("theme"):
                         return cambiar_tema_powerhouse(doc, est.get("theme"), ddir)
+                    if et is not None:
+                        tema_prev = et.resolver_tema(prev.get("theme", "word_gris_oscuro"))
+                        tema_nuevo = et.resolver_tema(est.get("theme") or prev.get("theme", "word_gris_oscuro"))
+                        if et.apariencia_efectiva(prev, tema_prev) != et.apariencia_efectiva(est, tema_nuevo):
+                            return recarga_segura_perfil(udir)
+                        if et.icono_efectivo(prev, tema_prev) != et.icono_efectivo(est, tema_nuevo):
+                            return cambiar_tema_powerhouse(doc, est.get("theme") or prev.get("theme", "word_gris_oscuro"), ddir)
                 return {"ok": True, "mensaje": "Estudio aplicado."}
             return {"ok": False, "mensaje": f"Acción desconocida: {accion}"}
         except Exception as e:
