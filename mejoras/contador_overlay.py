@@ -2331,26 +2331,30 @@ class Pildora:
         if btn_sp is None or not self.datos:
             return
         sp = self.datos.get("sprint")
-        # El chip solo ocupa sitio mientras hay sprint: la cápsula en reposo queda estrecha.
-        if sp:
+        # Empaquetado inmediato sin ancla "before": un separador oculto por el modo
+        # compacto hacia que pack(before=...) lanzara TclError y abortara el tick.
+        # El orden final lo normaliza _aplicar_ancho_disponible() en colocar().
+        modo = getattr(self, "_modo_ancho", "full")
+        # Con sprint activo se empaqueta aunque el modo previo sea micro: si no,
+        # req_w nunca crece y colocar() no sale del modo compacto.
+        if sp and modo != "edge":
             if not btn_sp.winfo_manager():
-                btn_sp.pack(side="left", padx=1, before=self.sep_2)
+                btn_sp.pack(side="left", padx=1)
         elif btn_sp.winfo_manager():
             btn_sp.pack_forget()
-        txt_sp = self._texto_sprint_actual(sp)
-        txt_ctl, accion_ctl, _cancelar = controles_sprint(sp)
-        self._accion_ctl_sprint = accion_ctl
+        txt_ctl, _accion_ctl, _cancelar = controles_sprint(sp)
         ctl = getattr(self, "btn_sprint_ctl", None)
         if ctl is not None:
-            if txt_ctl:
-                if not getattr(self, "_ctl_sprint_visible", False):
-                    ctl.pack(side="left", before=self.sep_2)
-                    self.btn_sprint_cancel.pack(side="left", padx=(0, 2), before=self.sep_2)
-                    self._ctl_sprint_visible = True
-                ctl.configure(text=txt_ctl)
-            elif getattr(self, "_ctl_sprint_visible", False):
+            if txt_ctl and modo != "edge":
+                if not ctl.winfo_manager():
+                    ctl.pack(side="left")
+                if modo in ("medium", "full") and not self.btn_sprint_cancel.winfo_manager():
+                    self.btn_sprint_cancel.pack(side="left", padx=(0, 2))
+                self._ctl_sprint_visible = True
+            elif ctl.winfo_manager():
                 ctl.pack_forget()
-                self.btn_sprint_cancel.pack_forget()
+                if self.btn_sprint_cancel.winfo_manager():
+                    self.btn_sprint_cancel.pack_forget()
                 self._ctl_sprint_visible = False
         if self._configurar_texto_sprint(forzar=forzar):
             if not getattr(self, "_colocando", False):
@@ -2362,9 +2366,9 @@ class Pildora:
         btn_gd = getattr(self, "btn_gdocs", None)
         if btn_gd is None or not self.datos:
             return
-        if (self.datos.get("gdocs") or {}).get("configurado"):
+        if (self.datos.get("gdocs") or {}).get("configurado") and getattr(self, "_modo_ancho", "full") == "full":
             if not btn_gd.winfo_manager():
-                btn_gd.pack(side="left", padx=1, before=self.sep_capsula)
+                btn_gd.pack(side="left", padx=1)
         elif btn_gd.winfo_manager():
             btn_gd.pack_forget()
         txt_gd, fg, bg = self._estilo_gdocs_actual()
