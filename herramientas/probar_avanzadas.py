@@ -1774,6 +1774,109 @@ def main():
             "Conteo real: vacio/tildes/comillas/guiones/saltos/pegado/seleccion y +N hoy persistente, sin negativos ni texto previo",
             det56)
 
+        # ---------------- A57: delta pendiente no cambia de documento al retarget ----------------
+        import time as _t57
+        doc57a = lo.abrir_oculto(ctx, "private:factory/swriter")
+        doc57b = lo.abrir_oculto(ctx, "private:factory/swriter")
+        tmp57 = os.path.join(TMP_DIR, "f2-retarget")
+        os.makedirs(tmp57, exist_ok=True)
+        ruta57j = os.path.join(tmp57, "contador-metricas.json")
+        ruta57m = os.path.join(tmp57, "contador-metrica.txt")
+        ruta57h = os.path.join(tmp57, "progreso-hoy.json")
+        ruta57s = os.path.join(tmp57, "sesiones-escritura.jsonl")
+        for _p57 in (ruta57j, ruta57h, ruta57s):
+            try:
+                os.remove(_p57)
+            except OSError:
+                pass
+        with open(ruta57m, "w", encoding="utf-8") as f:
+            f.write("palabras")
+        ok57 = False
+        det57 = ""
+        try:
+            doc57b.Text.setString("texto previo que no debe sumar al abrir el segundo documento")
+            r57 = py_user(ctx, "iniciar_contador", doc57a, ruta57j, ruta57m, False)
+            doc57a.Text.setString("base")
+            _t57.sleep(0.55)
+            doc57a.Text.setString("base nuevo")
+            ret57 = py_user(ctx, "retarget_contador", doc57b)
+            _t57.sleep(0.60)
+            with open(ruta57j, encoding="utf-8") as f:
+                datos57 = json.load(f)
+            ok57 = (r57 == "OK" and ret57 is True
+                    and datos57.get("documento") == getattr(doc57b, "Title", "")
+                    and datos57.get("palabras_hoy") == 2)
+            det57 = "retarget=%s esperado_hoy=2 real=%r doc=%r" % (
+                ret57, datos57.get("palabras_hoy"), datos57.get("documento"))
+        except Exception as e57:
+            det57 = repr(e57)[:180]
+        finally:
+            py_user(ctx, "detener_contador")
+            for _d57 in (doc57a, doc57b):
+                try:
+                    _d57.close(True)
+                except Exception:
+                    pass
+        res(ok57, "A57", "Edición pendiente de A se guarda antes de retarget a B; texto previo de B no suma", det57)
+
+        # ---------------- A58: disposing persiste el último total capturado pese al throttle ----------------
+        doc58 = lo.abrir_oculto(ctx, "private:factory/swriter")
+        tmp58 = os.path.join(TMP_DIR, "f2-dispose")
+        os.makedirs(tmp58, exist_ok=True)
+        ruta58j = os.path.join(tmp58, "contador-metricas.json")
+        ruta58m = os.path.join(tmp58, "contador-metrica.txt")
+        ruta58h = os.path.join(tmp58, "progreso-hoy.json")
+        ruta58s = os.path.join(tmp58, "sesiones-escritura.jsonl")
+        for _p58 in (ruta58j, ruta58h, ruta58s):
+            try:
+                os.remove(_p58)
+            except OSError:
+                pass
+        with open(ruta58m, "w", encoding="utf-8") as f:
+            f.write("palabras")
+        ok58 = False
+        det58 = ""
+        doc58b = None
+        try:
+            r58 = py_user(ctx, "iniciar_contador", doc58, ruta58j, ruta58m, False)
+            doc58.Text.setString("inicio")
+            _t57.sleep(0.55)
+            doc58.Text.setString("inicio final")
+            # Espera por el resultado observado, no por una demora fija: el contador debe
+            # recibir la edición antes de cerrar el documento y dejarla persistida.
+            _fin58 = _t57.time() + 3.0
+            datos58 = {}
+            while _t57.time() < _fin58:
+                try:
+                    with open(ruta58j, encoding="utf-8") as f:
+                        datos58 = json.load(f)
+                    if datos58.get("palabras") == 2 and datos58.get("palabras_hoy") == 2:
+                        break
+                except Exception:
+                    pass
+                _t57.sleep(0.05)
+            doc58.close(True)
+            doc58b = lo.abrir_oculto(ctx, "private:factory/swriter")
+            doc58b.Text.setString("texto previo existente en el archivo")
+            r58b = py_user(ctx, "iniciar_contador", doc58b, ruta58j, ruta58m, False)
+            with open(ruta58j, encoding="utf-8") as f:
+                datos58b = json.load(f)
+            ok58 = (r58 == "OK" and r58b == "OK" and datos58.get("palabras_hoy") == 2
+                    and datos58b.get("palabras_hoy") == 2)
+            det58 = "antes_cierre=%r tras_reabrir_con_texto_previo=%r" % (
+                datos58.get("palabras_hoy"), datos58b.get("palabras_hoy"))
+        except Exception as e58:
+            det58 = repr(e58)[:180]
+        finally:
+            py_user(ctx, "detener_contador")
+            for _d58 in (doc58, doc58b):
+                try:
+                    if _d58 is not None:
+                        _d58.close(True)
+                except Exception:
+                    pass
+        res(ok58, "A58", "El progreso diario sobrevive al cierre y reapertura del documento sin contar texto previo", det58)
+
     print("Resumen avanzadas: %d FAIL" % fallos)
     return fallos
 

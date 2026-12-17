@@ -538,6 +538,34 @@ def main():
             "Progreso del dia: abrir no suma, delta neto, sin negativos, persiste al reabrir y se reinicia al cambiar la fecha",
             "e6=%r p7=%r" % (e6, p7))
 
+    # ---------------- PH18: la primera edicion de un dia nuevo conserva el delta vivo ----------------
+    f18 = getattr(hp, "actualizar_progreso_hoy", None)
+    try:
+        ayer18 = {"fecha": "2026-12-16", "palabras": 64, "ultimo_total": 1000}
+        e18a, p18a = f18(ayer18, 1005, "2026-12-17", rebasar=False, palabras_hist=0)
+        e18b, p18b = f18(ayer18, 2000, "2026-12-17", rebasar=False, palabras_hist=0)
+        e18c, p18c = f18(ayer18, 1000, "2026-12-17", rebasar=True, palabras_hist=12)
+        hoy18 = {"fecha": "2026-12-17", "palabras": 35, "ultimo_total": 1000}
+        e18d, p18d = f18(hoy18, 1100, "2026-12-17", rebasar=True, palabras_hist=0)
+        e18e, p18e = f18(None, 1000, "2026-12-17", rebasar=True, palabras_hist=25)
+        ok_ph18 = (
+            (p18a, p18b, p18c, p18d, p18e) == (5, 1000, 12, 35, 25)
+            and e18a["ultimo_total"] == 1005
+            and e18b["palabras"] == 1000
+            and e18c["ultimo_total"] == 1000
+        )
+    except Exception as e18:
+        ok_ph18 = False
+        e18a = repr(e18)[:160]
+        p18a = None
+    res(ok_ph18, "PH18",
+        "Cambio de fecha en listener vivo suma la primera edicion/paste, pero listener nuevo solo baselinea texto previo",
+        "delta=%r paste=%r fresh_hist=%r same_day_restart=%r missing_state_hist=%r" % (
+            p18a, p18b if "p18b" in locals() else None,
+            p18c if "p18c" in locals() else None,
+            p18d if "p18d" in locals() else None,
+            p18e if "p18e" in locals() else None))
+
     print("Resumen powerhouse: %d FAIL" % fallos)
     return fallos
 

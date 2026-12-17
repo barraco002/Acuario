@@ -851,12 +851,24 @@ def actualizar_progreso_hoy(estado, total_palabras, fecha=None, rebasar=False, p
     hoy = fecha or datetime.datetime.now().strftime("%Y-%m-%d")
     total = max(0, int(total_palabras or 0))
     prev = dict(estado or {})
-    mismo_dia = prev.get("fecha") == hoy and "ultimo_total" in prev
+    tiene_total_previo = "ultimo_total" in prev
+    mismo_dia = prev.get("fecha") == hoy and tiene_total_previo
     palabras_prev = (max(0, int(prev.get("palabras", 0))) if mismo_dia
                      else max(0, int(palabras_hist or 0)))
-    base = total if (rebasar or not mismo_dia) else int(prev.get("ultimo_total", total))
-    palabras = max(0, palabras_prev + (total - base))
-    return ({"fecha": hoy, "palabras": palabras, "ultimo_total": total}, palabras)
+
+    # Un listener nuevo (abrir/reabrir o retarget) baselinea el total del archivo.
+    # En cambio, si el mismo listener sigue vivo al cruzar medianoche, el primer
+    # callback de hoy debe sumar el delta desde su último total de ayer; tomar el
+    # total actual como base perdía la primera palabra/paste de la fecha nueva.
+    if rebasar:
+        delta = 0
+    elif tiene_total_previo:
+        delta = total - int(prev.get("ultimo_total", total))
+    else:
+        delta = 0
+    palabras = max(0, palabras_prev + delta)
+    estado_nuevo = {"version": 2, "fecha": hoy, "palabras": palabras, "ultimo_total": total}
+    return (estado_nuevo, palabras)
 
 
 # ------------------------------------------------------------------ Análisis incremental O(1) para manuscritos largos

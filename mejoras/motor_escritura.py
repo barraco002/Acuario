@@ -3445,7 +3445,8 @@ _CONTADOR_ESTADO = _singleton_proceso("contador_estado", lambda: {
 })
 import threading as _threading_contador
 _CONTADOR_LOCK = _singleton_proceso("contador_lock", _threading_contador.Lock)
-_CONTADOR_BASES = (unohelper.Base, XModifyListener, XSelectionChangeListener) if uno is not None else (object,)
+_PROGRESO_HOY_LOCK = _singleton_proceso("progreso_hoy_lock", _threading_contador.Lock)
+_CONTADOR_BASES = (unohelper.Base, XModifyListener, XSelectionChangeListener, XDocumentEventListener) if uno is not None else (object,)
 _CALLBACK_BASES = (unohelper.Base, XCallback) if uno is not None else (object,)
 
 
@@ -3524,8 +3525,11 @@ class _EscuchaContador(*_CONTADOR_BASES):
         self.cache_sin = (None, None)
         self._cache_sin_ts = 0.0
         self._cerrado = False
+        self._generacion = 0
+        self._pendiente = False
         self._pal_inicio = None
         self._ultimo_pal = 0
+        self._primera_emision = True
         self._ts_inicio = time.time()
         self._doc_titulo = "Sin título"
         self.ctrl = None
@@ -3538,16 +3542,113 @@ class _EscuchaContador(*_CONTADOR_BASES):
         except Exception:
             pass
 
+    def _evento_pertenece_al_doc_actual(self, ev):
+        src = getattr(ev, "Source", None)
+        if src is None or self.doc is None:
+            return True
+        try:
+            if src == self.doc:
+                return True
+        except Exception:
+            pass
+        try:
+            uid_src = str(getattr(src, "RuntimeUID", "") or "")
+            uid_doc = str(getattr(self.doc, "RuntimeUID", "") or "")
+            return bool(uid_src and uid_doc and uid_src == uid_doc)
+        except Exception:
+            return False
+
+    def _capturar_total(self, doc=None):
+        """Captura sincronamente el total del evento antes de diferir el resto de métricas."""
+        doc = doc or self.doc
+        if doc is None:
+            return None
+        try:
+            total = max(0, int(doc.WordCount))
+        except Exception:
+            total = 0
+        try:
+            caracteres = int(doc.CharacterCount)
+        except Exception:
+            caracteres = -1
+        if total == 0 and caracteres == 0:
+            try:
+                texto = doc.Text.getString()
+                if texto:
+                    total = len(_RE_PALABRA.findall(texto))
+            except Exception:
+                pass
+        if self._pal_inicio is None:
+            self._pal_inicio = total
+        self._ultimo_pal = total
+        return total
+
+    def _persistir_progreso_hoy(self, total_pal, rebasar=False, generacion=None):
+        """Actualiza el estado diario con el snapshot observado, sin consultar UNO."""
+        if not self.ruta_json:
+            return None
+        datos_dir = os.path.dirname(os.path.abspath(self.ruta_json))
+        ruta_estado = os.path.join(datos_dir, "progreso-hoy.json")
+        ruta_hist = os.path.join(datos_dir, "sesiones-escritura.jsonl")
+        try:
+            hp = _importar_modulo_local("herramientas_prosa")
+            if hp is None:
+                return None
+            with _PROGRESO_HOY_LOCK:
+                if generacion is not None and generacion != self._generacion:
+                    return None
+                try:
+                    with open(ruta_estado, encoding="utf-8") as fp:
+                        estado = json.load(fp)
+                    if not isinstance(estado, dict):
+                        estado = None
+                except Exception:
+                    estado = None
+                try:
+                    palabras_hist = hp.resumen_sesiones_hoy(ruta_hist).get("palabras_hoy", 0)
+                except Exception:
+                    palabras_hist = 0
+                estado, palabras = hp.actualizar_progreso_hoy(
+                    estado, total_pal, rebasar=rebasar, palabras_hist=palabras_hist)
+                if generacion is not None and generacion != self._generacion:
+                    return None
+                hp._atomico_escribir_json(ruta_estado, estado)
+                return int(palabras)
+        except Exception:
+            return None
+
     def modified(self, ev):
-        # FINALFIX (espejo _EscuchaSprint): tras cerrar/disposing, un evento tardio no toca UNO.
-        if self._cerrado:
+        # Captura el dato barato ahora: el trailing-edge puede correr tras un cambio
+        # de foco o después de disponer el documento.
+        if self._cerrado or not self._evento_pertenece_al_doc_actual(ev):
             return
+        self._capturar_total()
         self._quizas_emitir()
 
     def selectionChanged(self, ev):
         if self._cerrado:
             return
+        self._capturar_total()
         self._quizas_emitir()
+
+    def notifyEvent(self, ev):
+        """Captura el total en OnPrepareUnload mientras UNO sigue vivo.
+
+        No asumimos que el cierre vaya a confirmarse: si el usuario cancela el
+        diálogo de guardado, solo se habrá rebaselined el mismo total y no se suma
+        progreso dos veces. disposing permanece puramente local.
+        """
+        if self._cerrado:
+            return
+        try:
+            nombre = str(getattr(ev, "EventName", "") or "")
+        except Exception:
+            nombre = ""
+        if nombre != "OnPrepareUnload":
+            return
+        total = self._capturar_total()
+        if total is not None:
+            self._persistir_progreso_hoy(total, rebasar=False, generacion=self._generacion)
 
     def _finalizar_recursos(self):
         proc = None
@@ -3589,9 +3690,13 @@ class _EscuchaContador(*_CONTADOR_BASES):
 
     def disposing(self, ev):
         # El documento se esta disponiendo: NO llamar de vuelta a su UNO
-        # (removeModifyListener/removeSelectionChangeListener reentran al puente
-        # durante el dispose: ese patron causo el cuelgue del sprint en A07/A09).
+        # (removeModifyListener/removeSelectionChangeListener reentran al puente).
+        # Los eventos modified ya capturaron el último WordCount; persistir ese valor
+        # puro antes de invalidar el trailing-edge, sin tocar el componente dispuesto.
         era_vigente = (_CONTADOR_ESTADO.get("listener") is self)
+        self._generacion += 1
+        self._pendiente = False
+        self._persistir_progreso_hoy(self._ultimo_pal, rebasar=False, generacion=self._generacion)
         self._cerrado = True
         self.doc = None  # no retener el documento dispuesto
         self.ctrl = None
@@ -3607,11 +3712,16 @@ class _EscuchaContador(*_CONTADOR_BASES):
                 pass
 
     def cerrar(self):
-        # Ruta normal (detener_contador): idempotente, con la marca _cerrado puesta
-        # ANTES de tocar UNO. Un disposing tardio o un segundo detener no reentra
-        # al puente ni repite los removes.
+        # Ruta normal (detener_contador): toma una última lectura mientras el documento
+        # sigue vivo, persiste el delta pendiente e invalida timers antes de quitar listeners.
         if self._cerrado:
             return
+        total = self._capturar_total()
+        self._generacion += 1
+        self._pendiente = False
+        self._persistir_progreso_hoy(
+            self._ultimo_pal if total is None else total,
+            rebasar=False, generacion=self._generacion)
         self._cerrado = True
         try:
             if self.doc is not None:
@@ -3623,12 +3733,25 @@ class _EscuchaContador(*_CONTADOR_BASES):
                 self.ctrl.removeSelectionChangeListener(self)
         except Exception:
             pass
+        try:
+            if self.doc is not None:
+                self.doc.removeDocumentEventListener(self)
+        except Exception:
+            pass
         self._finalizar_recursos()
 
     def retarget(self, nuevo_doc):
-        """Reengancha este listener al documento activo sin reiniciar el proceso HUD."""
+        """Drena el documento anterior y reengancha el mismo HUD a otro Writer."""
         if self._cerrado or nuevo_doc is None or nuevo_doc is self.doc:
             return False
+        # Captura/guarda el final de A antes de cambiar self.doc; los timers de A
+        # quedan marcados con una generación vieja y no podrán leer B por accidente.
+        total_anterior = self._capturar_total(self.doc)
+        self._persistir_progreso_hoy(
+            self._ultimo_pal if total_anterior is None else total_anterior,
+            rebasar=False, generacion=self._generacion)
+        self._generacion += 1
+        self._pendiente = False
         try:
             if self.doc is not None:
                 self.doc.removeModifyListener(self)
@@ -3637,6 +3760,11 @@ class _EscuchaContador(*_CONTADOR_BASES):
         try:
             if self.ctrl is not None:
                 self.ctrl.removeSelectionChangeListener(self)
+        except Exception:
+            pass
+        try:
+            if self.doc is not None:
+                self.doc.removeDocumentEventListener(self)
         except Exception:
             pass
         self.doc = nuevo_doc
@@ -3651,10 +3779,13 @@ class _EscuchaContador(*_CONTADOR_BASES):
             self._doc_titulo = "Sin título"
         self.cache_sin = (None, None)
         self._cache_sin_ts = 0.0
-        # Nueva base de sesion para el documento relevado: no arrastrar el conteo del anterior.
+        # Nueva base del documento relevado: no arrastrar el conteo del anterior.
         self._pal_inicio = None
+        self._ultimo_pal = 0
+        self._primera_emision = True
         try:
             nuevo_doc.addModifyListener(self)
+            nuevo_doc.addDocumentEventListener(self)
             if self.ctrl is not None:
                 self.ctrl.addSelectionChangeListener(self)
         except Exception:
@@ -3670,41 +3801,54 @@ class _EscuchaContador(*_CONTADOR_BASES):
             return
         ahora = time.time()
         if ahora - self.ultimo < 0.4:
-            # Borde de cola: una seleccion instantanea no debe perderse por el throttle.
-            if not getattr(self, "_pendiente", False):
+            # El trailing-edge queda vinculado al documento/generacion que lo origino.
+            if not self._pendiente:
                 self._pendiente = True
+                gen, doc = self._generacion, self.doc
                 try:
-                    import threading as _th
-                    _th.Timer(0.45, self._emitir_seguro).start()
+                    _threading_contador.Timer(
+                        0.45, lambda g=gen, d=doc: self._emitir_seguro(g, d)
+                    ).start()
                 except Exception:
                     self._pendiente = False
             return
-        self.ultimo = ahora
-        self._emitir_seguro()
+        self._emitir_seguro(self._generacion, self.doc)
 
-    def _emitir_seguro(self):
+    def _emitir_seguro(self, generacion=None, doc_esperado=None):
+        gen = self._generacion if generacion is None else generacion
+        doc = self.doc if doc_esperado is None else doc_esperado
+        if (self._cerrado or _CONTADOR_ESTADO.get("listener") is not self
+                or gen != self._generacion or doc is not self.doc):
+            return
         self._pendiente = False
         self.ultimo = time.time()
-        if self._cerrado or _CONTADOR_ESTADO.get("listener") is not self:
-            return  # el temporizador de cola llegó después de detener/disponer el contador: el documento puede estar cerrado
         if not _CONTADOR_LOCK.acquire(blocking=False):
-            # Otro hilo está emitiendo con datos quizá ya viejos: reintentar luego para que la
-            # última frase escrita no se quede sin contar si no llega otro evento.
-            if not getattr(self, "_pendiente", False):
+            # Reintenta el mismo documento, nunca lee self.doc después de un retarget.
+            if not self._pendiente:
                 self._pendiente = True
                 try:
-                    _threading_contador.Timer(0.45, self._emitir_seguro).start()
+                    _threading_contador.Timer(
+                        0.45, lambda g=gen, d=doc: self._emitir_seguro(g, d)
+                    ).start()
                 except Exception:
                     self._pendiente = False
             return
         try:
-            self._emitir()
+            if (self._cerrado or gen != self._generacion or doc is not self.doc
+                    or _CONTADOR_ESTADO.get("listener") is not self):
+                return
+            self._emitir(generacion=gen)
         except Exception:
             pass
         finally:
             _CONTADOR_LOCK.release()
 
-    def _emitir(self):
+    def _emitir(self, generacion=None):
+        gen = self._generacion if generacion is None else generacion
+        doc = self.doc
+        ctrl = self.ctrl
+        if self._cerrado or gen != self._generacion or doc is None:
+            return
         metrica = "palabras"
         try:
             with open(self.ruta_metrica, encoding="utf-8") as f:
@@ -3721,36 +3865,39 @@ class _EscuchaContador(*_CONTADOR_BASES):
                     f.write("palabras")
             except Exception:
                 pass
-        total_pal = int(self.doc.WordCount)
-        total_car = int(self.doc.CharacterCount)
+        total_pal = int(doc.WordCount)
+        total_car = int(doc.CharacterCount)
         if total_pal == 0 and total_car == 0:
             try:
-                _txt_fb = self.doc.Text.getString()
+                _txt_fb = doc.Text.getString()
                 if _txt_fb:
                     total_car = len(_txt_fb)
                     total_pal = len(_RE_PALABRA.findall(_txt_fb))
             except Exception:
                 pass
-        primera_emision = self._pal_inicio is None
-        if primera_emision:
+        if gen != self._generacion or doc is not self.doc:
+            return
+        primera_emision = self._primera_emision
+        if self._pal_inicio is None:
             self._pal_inicio = total_pal
         self._ultimo_pal = total_pal
+        sesion_inicio = int(self._pal_inicio or 0)
         try:
-            self._doc_titulo = str(getattr(self.doc, "Title", "") or self._doc_titulo)
+            self._doc_titulo = str(getattr(doc, "Title", "") or self._doc_titulo)
         except Exception:
             pass
 
         paginas = 0
         doc_rect = None
         try:
-            if self.ctrl is not None:
-                paginas = int(self.ctrl.getPropertyValue("PageCount"))
-                ps = self.ctrl.getFrame().getContainerWindow().getPosSize()
+            if ctrl is not None:
+                paginas = int(ctrl.getPropertyValue("PageCount"))
+                ps = ctrl.getFrame().getContainerWindow().getPosSize()
                 if ps.Width > 0 and ps.Height > 0:
                     doc_rect = [int(ps.X), int(ps.Y), int(ps.Width), int(ps.Height)]
         except Exception:
             paginas = 0
-        _rango_c, sel_txt = _obtener_seleccion(self.doc)
+        _rango_c, sel_txt = _obtener_seleccion(doc)
         sin_esp = None
         sel_sin = None
         clave = (total_car, total_pal)
@@ -3760,7 +3907,7 @@ class _EscuchaContador(*_CONTADOR_BASES):
                            and (ahora_sin - getattr(self, "_cache_sin_ts", 0.0)) < 3.0)
         if self.cache_sin[0] != clave and not en_enfriamiento:
             try:
-                sin_esp = len("".join(self.doc.Text.getString().split()))
+                sin_esp = len("".join(doc.Text.getString().split()))
                 self.cache_sin = (clave, sin_esp)
                 self._cache_sin_ts = ahora_sin
             except Exception:
@@ -3770,8 +3917,8 @@ class _EscuchaContador(*_CONTADOR_BASES):
         sel_sin = len("".join(sel_txt.split())) if sel_txt else 0
         statusbar_vis = False
         try:
-            if self.ctrl is not None:
-                statusbar_vis = bool(self.ctrl.getFrame().LayoutManager.isElementVisible(
+            if ctrl is not None:
+                statusbar_vis = bool(ctrl.getFrame().LayoutManager.isElementVisible(
                     "private:resource/statusbar/statusbar"))
         except Exception:
             statusbar_vis = False
@@ -3780,7 +3927,7 @@ class _EscuchaContador(*_CONTADOR_BASES):
         if _ls is not None and not getattr(_ls, "_cerrado", False):
             try:
                 sprint_info = {
-                    "ganadas": int(self.doc.WordCount) - int(_ls.pal_inicio),
+                    "ganadas": int(doc.WordCount) - int(_ls.pal_inicio),
                     "meta_palabras": int(_ls.meta_palabras),
                     "meta_min": int(_ls.meta_min),
                     "inicio_ts": float(_ls.t_inicio),
@@ -3796,7 +3943,7 @@ class _EscuchaContador(*_CONTADOR_BASES):
         try:
             gd = _importar_modulo_local("gdocs_sync")
             if gd is not None:
-                gdocs_info = gd.resumen_estado_para_hud(_clave_doc_gdocs(self.doc))
+                gdocs_info = gd.resumen_estado_para_hud(_clave_doc_gdocs(doc))
                 if _CONTADOR_ESTADO.get("gdocs_estado_override"):
                     gdocs_info["estado"] = _CONTADOR_ESTADO["gdocs_estado_override"]
         except Exception:
@@ -3813,33 +3960,15 @@ class _EscuchaContador(*_CONTADOR_BASES):
         except Exception:
             pass
 
-        pal_sesion = max(0, total_pal - int(self._pal_inicio or 0))
-        datos_dir = os.path.dirname(os.path.abspath(self.ruta_json))
-        pal_hoy_hist = 0
-        try:
-            hp = _importar_modulo_local("herramientas_prosa")
-            if hp is not None:
-                pal_hoy_hist = hp.resumen_sesiones_hoy(os.path.join(datos_dir, "sesiones-escritura.jsonl")).get("palabras_hoy", 0)
-        except Exception:
-            pass
-
-        # Progreso del dia: delta neto real, persistente entre sesiones y sin negativos.
-        pal_hoy = pal_hoy_hist + pal_sesion
-        try:
-            hp = _importar_modulo_local("herramientas_prosa")
-            if hp is not None:
-                ruta_hoy = os.path.join(datos_dir, "progreso-hoy.json")
-                est_hoy = None
-                try:
-                    with open(ruta_hoy, encoding="utf-8") as fh:
-                        est_hoy = json.load(fh)
-                except Exception:
-                    est_hoy = None
-                est_hoy, pal_hoy = hp.actualizar_progreso_hoy(
-                    est_hoy, total_pal, rebasar=primera_emision, palabras_hist=pal_hoy_hist)
-                hp._atomico_escribir_json(ruta_hoy, est_hoy)
-        except Exception:
-            pass
+        if gen != self._generacion or doc is not self.doc or self._cerrado:
+            return
+        pal_sesion = max(0, total_pal - sesion_inicio)
+        pal_hoy = self._persistir_progreso_hoy(
+            total_pal, rebasar=primera_emision, generacion=gen)
+        if pal_hoy is None:
+            pal_hoy = pal_sesion
+        else:
+            self._primera_emision = False
 
         datos = {"palabras": total_pal, "caracteres": total_car, "paginas": paginas,
                  "sel_palabras": len(_RE_PALABRA.findall(sel_txt)) if sel_txt else 0,
@@ -3861,6 +3990,8 @@ class _EscuchaContador(*_CONTADOR_BASES):
                  "retarget_nonce": int(_CONTADOR_ESTADO.get("retarget_nonce", 0)),
                  "doc_rect": doc_rect,
                  "documento": self._doc_titulo}
+        if gen != self._generacion or doc is not self.doc or self._cerrado:
+            return
         import threading as _th
         tmp = "%s.%d.tmp" % (self.ruta_json, _th.get_ident())
         with open(tmp, "w", encoding="utf-8") as f:
@@ -3868,10 +3999,13 @@ class _EscuchaContador(*_CONTADOR_BASES):
         if not _reemplazar_con_reintentos(tmp, self.ruta_json):
             # La pildora tuvo el archivo abierto todo el rato: no perder esta cifra; se reemite
             # en breve por la misma via que el reintento por cerrojo ocupado.
-            if not getattr(self, "_pendiente", False):
+            if not self._pendiente:
                 self._pendiente = True
+                gen, doc_pendiente = self._generacion, self.doc
                 try:
-                    _threading_contador.Timer(0.45, self._emitir_seguro).start()
+                    _threading_contador.Timer(
+                        0.45, lambda g=gen, d=doc_pendiente: self._emitir_seguro(g, d)
+                    ).start()
                 except Exception:
                     self._pendiente = False
 
@@ -3978,6 +4112,10 @@ def iniciar_contador(doc, ruta_json, ruta_metrica, lanzar=True, ruta_log=None):
                     pass
         esc = _EscuchaContador(doc, ruta_json, ruta_metrica)
         doc.addModifyListener(esc)
+        try:
+            doc.addDocumentEventListener(esc)
+        except Exception:
+            pass
         ctrl = esc.ctrl
         if ctrl is not None:
             try:
@@ -4262,6 +4400,14 @@ def _extraer_doc_de_evento(args):
     return _doc_activo()
 
 
+def retarget_contador(doc):
+    """Drena el total capturado y releva el listener de contador a otro documento Writer."""
+    esc = _CONTADOR_ESTADO.get("listener")
+    if esc is None:
+        return False
+    return bool(esc.retarget(doc))
+
+
 def evento_vista_creada(*args):
     """Hook OnViewCreated: inicia el contador flotante Google Docs si show_hud está activo en vista visible."""
     doc = _extraer_doc_de_evento(args)
@@ -4285,9 +4431,8 @@ def evento_vista_creada(*args):
     if not contador_activo():
         _asegurar_contador_en(doc)
     else:
-        esc = _CONTADOR_ESTADO.get("listener")
-        if esc is not None and _CONTADOR_ESTADO.get("doc") is not doc:
-            esc.retarget(doc)
+        if _CONTADOR_ESTADO.get("doc") is not doc:
+            retarget_contador(doc)
 
 
 def evento_foco_vista(*args):
@@ -4311,9 +4456,8 @@ def evento_foco_vista(*args):
     except Exception:
         pass
     if contador_activo():
-        esc = _CONTADOR_ESTADO.get("listener")
-        if esc is not None and _CONTADOR_ESTADO.get("doc") is not doc:
-            esc.retarget(doc)
+        if _CONTADOR_ESTADO.get("doc") is not doc:
+            retarget_contador(doc)
     else:
         _asegurar_contador_en(doc)
 
@@ -5696,6 +5840,7 @@ g_exportedScripts = (
     iniciar_contador,
     detener_contador,
     contador_activo,
+    retarget_contador,
     abrir_paleta_comandos,
     abrir_estudio_visual,
     abrir_auditor_prosa,
