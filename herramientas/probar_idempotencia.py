@@ -198,6 +198,54 @@ def prueba_offline():
         shutil.rmtree(tmp, ignore_errors=True)
 
 
+def _arbol_scripts(user_dir):
+    """{ruta relativa: sha256} de Scripts\\python (motor en pythonpath, puente, ganchos y .pyc)."""
+    base = os.path.join(user_dir, "Scripts", "python")
+    arbol = {}
+    for raiz, _dirs, archivos in os.walk(base):
+        for nom in archivos:
+            ruta = os.path.join(raiz, nom)
+            with open(ruta, "rb") as f:
+                arbol[os.path.relpath(ruta, base)] = hashlib.sha256(f.read()).hexdigest()
+    return arbol
+
+
+def prueba_motor_offline():
+    """ID04/ID05: instalar el motor dos veces deja el mismo arbol (también desde el diseño viejo,
+    con el motor completo en Scripts\\python) y desinstalar no deja piezas sueltas."""
+    import importlib.util
+    import instalar_escritura as inst
+    tmp = tempfile.mkdtemp(prefix="idemp-motor-")
+    try:
+        user = os.path.join(tmp, "user")
+        viejo = os.path.join(user, "Scripts", "python")
+        os.makedirs(os.path.join(viejo, "__pycache__"))
+        shutil.copyfile(os.path.join(MEJORAS, "motor_escritura.py"), os.path.join(viejo, "motor_escritura.py"))
+        with open(os.path.join(viejo, "__pycache__", "motor_escritura.cpython-313.pyc"), "wb") as f:
+            f.write(b"viejo")
+        inst.instalar_motor_py(user)
+        a1 = _arbol_scripts(user)
+        inst.instalar_motor_py(user)
+        a2 = _arbol_scripts(user)
+        motor_pp = os.path.join(viejo, "pythonpath", "motor_escritura.py")
+        pyc = importlib.util.cache_from_source(motor_pp)
+        with open(os.path.join(MEJORAS, "motor_escritura_puente.py"), "rb") as f:
+            puente_ok = _arbol_scripts(user).get("motor_escritura.py") == hashlib.sha256(f.read()).hexdigest()
+        ok4 = (a1 == a2 and os.path.exists(motor_pp) and os.path.exists(pyc) and puente_ok
+               and "aquarius_eventos.py" in a1
+               and not any(k.startswith("__pycache__") and "motor_escritura" in k for k in a1))
+        res(ok4, "ID04",
+            "Instalar el motor 2 veces (desde el diseño viejo): mismo árbol, motor+.pyc en pythonpath, puente y ganchos",
+            "iguales=%s archivos=%d puente=%s" % (a1 == a2, len(a1), puente_ok))
+        inst.desinstalar_motor_py(user)
+        quedan = _arbol_scripts(user)
+        res(not quedan and not os.path.exists(os.path.join(user, "Scripts")), "ID05",
+            "Desinstalar el motor no deja piezas sueltas (puente, pythonpath, .pyc ni ganchos)",
+            ", ".join(sorted(quedan)) or ("carpeta Scripts sobrante" if os.path.exists(os.path.join(user, "Scripts")) else ""))
+    finally:
+        shutil.rmtree(tmp, ignore_errors=True)
+
+
 def _limpiar_rutas_volatiles_para_canon(root):
     """Devuelve resumen de nodos Aquarius (excluye solo timestamps volatiles de LO fuera de Aquarius)."""
     items_aq = []
@@ -244,6 +292,7 @@ def prueba_con_lo(origen_perfil=None):
             res(False, "ID10", "LO corrida 1 instalar_escritura.py --forzar",
                 "exit=%d err=%s" % (r1.returncode, (r1.stdout + r1.stderr)[-300:]))
             return
+        arbol1 = _arbol_scripts(user)
         m1 = _xml_canonico_sha256(xcu)
         dups1 = _duplicados_en_rutas(m1["root"])
         naq1, haq1 = _limpiar_rutas_volatiles_para_canon(m1["root"])
@@ -274,6 +323,12 @@ def prueba_con_lo(origen_perfil=None):
                 delta_b, m1["bytes"], m2["bytes"], m1["n_items"], m2["n_items"],
                 m1["hash_canonico"] == m2["hash_canonico"], haq1 == haq2, len(dups2)))
 
+        arbol2 = _arbol_scripts(user)
+        res(arbol1 == arbol2 and "pythonpath\\motor_escritura.py" in arbol2, "ID13",
+            "LO corrida 2: Scripts\\python idéntico (motor, puente, ganchos y .pyc byte a byte)",
+            "archivos=%d/%d distintos=%s" % (len(arbol1), len(arbol2),
+                                              sorted(k for k in set(arbol1) | set(arbol2) if arbol1.get(k) != arbol2.get(k))[:5]))
+
         filas, derivas = ui_guard.verificar(user)
         res(derivas == 0, "ID12",
             "Tras 2 corridas de instalar_escritura.py --forzar, ui_guard.verificar = 0 derivas",
@@ -290,6 +345,7 @@ def main():
                     help="inicializa el perfil temporal copiando el XCU del clon")
     a = ap.parse_args()
     prueba_offline()
+    prueba_motor_offline()
     if a.con_lo:
         src = ui_guard.resolver_perfil("clon") if a.desde_clon else None
         prueba_con_lo(origen_perfil=src)

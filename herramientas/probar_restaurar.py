@@ -211,9 +211,12 @@ def main():
     user = os.path.join(PARCIAL, "user")
     quedan = [x for x in ("template\\" + APA, "template\\Manuscrito literario.ott", "template\\Escrito judicial.ott",
                           "wordbook\\escritura.dic", "autocorr\\acor_es-PE.dat", "basic\\Escritura",
-                          "Scripts\\python\\motor_escritura.py")
+                          "Scripts\\python\\motor_escritura.py", "Scripts\\python\\aquarius_eventos.py",
+                          "Scripts\\python\\pythonpath\\motor_escritura.py", "Scripts\\python\\pythonpath\\__pycache__",
+                          "Scripts\\python\\__pycache__")
               if os.path.exists(os.path.join(user, x))]
-    res(not quedan, "R04", "Quitó las 3 plantillas nuevas, el diccionario, las tildes, la biblioteca Escritura y motor_escritura.py",
+    res(not quedan, "R04", "Quitó las 3 plantillas nuevas, el diccionario, las tildes, la biblioteca Escritura, "
+                           "el motor (puente, pythonpath y .pyc) y aquarius_eventos.py",
         ", ".join(quedan) or "no queda nada")
     dc = huellas(os.path.join(user, "template")).get("Dark Castle.ott")
     dc0 = huellas(os.path.join(RESPALDO, "user", "template")).get("Dark Castle.ott")

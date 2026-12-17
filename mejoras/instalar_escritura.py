@@ -195,8 +195,40 @@ def quitar_menu(barra):
     return quitados
 
 
+def dir_scripts_usuario(user_dir):
+    return os.path.join(user_dir, "Scripts", "python")
+
+
 def ruta_motor_usuario(user_dir):
-    return os.path.join(user_dir, "Scripts", "python", MOTOR_PY)
+    """Motor real: en Scripts/python/pythonpath para importarse con su .pyc precompilado."""
+    return os.path.join(dir_scripts_usuario(user_dir), "pythonpath", MOTOR_PY)
+
+
+def ruta_puente_usuario(user_dir):
+    """Puente liviano que conserva las URLs motor_escritura.py$<funcion> de Basic, menus y pruebas."""
+    return os.path.join(dir_scripts_usuario(user_dir), MOTOR_PY)
+
+
+# Fuente del puente en mejoras (se instala con el nombre MOTOR_PY) y modulo de ganchos de arranque.
+PUENTE_PY = "motor_escritura_puente.py"
+EVENTOS_PY = "aquarius_eventos.py"
+
+# Modulos que el motor importa en proceso con _importar_modulo_local: tambien llevan .pyc.
+_PRECOMPILAR_EXTRAS = ("gdocs_sync.py", "ui_guard.py", "herramientas_prosa.py", "estudio_temas.py")
+
+
+def precompilar_pyc(ruta_py):
+    """Deja el .pyc junto a `ruta_py` (carpeta __pycache__, etiqueta del Python de LibreOffice).
+
+    LibreOffice corre su Python con dont_write_bytecode=True: nunca crea el .pyc por su cuenta,
+    pero si lo usa si existe. Se valida por hash del fuente (CHECKED_HASH), asi que es identico
+    en cada instalacion (idempotente) y, si el fuente cambia sin reinstalar, Python lo ignora y
+    compila en memoria como antes."""
+    import importlib.util
+    import py_compile
+    return py_compile.compile(
+        ruta_py, cfile=importlib.util.cache_from_source(ruta_py), doraise=True,
+        invalidation_mode=py_compile.PycInvalidationMode.CHECKED_HASH)
 
 
 _EXTRAS_PYTHON = (
@@ -211,43 +243,60 @@ _EXTRAS_PYTHON = (
 )
 
 EVENTOS_APLICACION = (
-    ("OnViewCreated", "vnd.sun.star.script:motor_escritura.py$evento_vista_creada?language=Python&location=user"),
-    ("OnFocus", "vnd.sun.star.script:motor_escritura.py$evento_foco_vista?language=Python&location=user"),
+    ("OnViewCreated", "vnd.sun.star.script:aquarius_eventos.py$evento_vista_creada?language=Python&location=user"),
+    ("OnFocus", "vnd.sun.star.script:aquarius_eventos.py$evento_foco_vista?language=Python&location=user"),
     ("OnSaveDone", "vnd.sun.star.script:motor_escritura.py$evento_documento_guardado?language=Python&location=user"),
     ("OnSaveAsDone", "vnd.sun.star.script:motor_escritura.py$evento_documento_guardado?language=Python&location=user"),
 )
 
 
 def instalar_motor_py(user_dir, boveda_dir="", datos_dir=""):
+    scripts = dir_scripts_usuario(user_dir)
     destino = ruta_motor_usuario(user_dir)
     os.makedirs(os.path.dirname(destino), exist_ok=True)
     shutil.copyfile(os.path.join(AQUI, MOTOR_PY), destino)
+    # El puente reemplaza al motor completo que antes vivia en Scripts\python.
+    shutil.copyfile(os.path.join(AQUI, PUENTE_PY), ruta_puente_usuario(user_dir))
+    shutil.copyfile(os.path.join(AQUI, EVENTOS_PY), os.path.join(scripts, EVENTOS_PY))
     for extra in _EXTRAS_PYTHON:
         origen = os.path.join(AQUI, extra)
         if os.path.exists(origen):
-            shutil.copyfile(origen, os.path.join(os.path.dirname(destino), extra))
+            shutil.copyfile(origen, os.path.join(scripts, extra))
+    # Caches de instalaciones anteriores (el motor completo en Scripts\python) ya no sirven.
+    shutil.rmtree(os.path.join(scripts, "__pycache__"), ignore_errors=True)
+    shutil.rmtree(os.path.join(os.path.dirname(destino), "__pycache__"), ignore_errors=True)
+    for ruta_py in [destino] + [os.path.join(scripts, x) for x in _PRECOMPILAR_EXTRAS]:
+        if os.path.exists(ruta_py):
+            try:
+                precompilar_pyc(ruta_py)
+            except Exception as e_pyc:
+                # Sin .pyc todo funciona igual, solo compila en memoria al cargar.
+                print("AVISO no se pudo precompilar %s: %s" % (os.path.basename(ruta_py), e_pyc))
     if boveda_dir or datos_dir:
-        rutas_cfg = os.path.join(os.path.dirname(destino), "aquarius_paths.json")
+        rutas_cfg = os.path.join(scripts, "aquarius_paths.json")
         with open(rutas_cfg, "w", encoding="utf-8") as f:
             json.dump({"boveda_dir": boveda_dir, "datos_dir": datos_dir}, f, ensure_ascii=False, indent=2)
     return destino
 
 
 def desinstalar_motor_py(user_dir):
+    scripts = dir_scripts_usuario(user_dir)
     destino = ruta_motor_usuario(user_dir)
+    pythonpath = os.path.dirname(destino)
     quitado = False
-    if os.path.exists(destino):
-        os.remove(destino)
-        quitado = True
-    for extra in (*_EXTRAS_PYTHON, "aquarius_paths.json"):
-        ruta_extra = os.path.join(os.path.dirname(destino), extra)
+    for ruta in (destino, ruta_puente_usuario(user_dir)):
+        if os.path.exists(ruta):
+            os.remove(ruta)
+            quitado = True
+    for extra in (EVENTOS_PY, *_EXTRAS_PYTHON, "aquarius_paths.json"):
+        ruta_extra = os.path.join(scripts, extra)
         if os.path.exists(ruta_extra):
             os.remove(ruta_extra)
-    pycache = os.path.join(os.path.dirname(destino), "__pycache__")
-    if os.path.isdir(pycache):
-        shutil.rmtree(pycache, ignore_errors=True)
-    # Si las carpetas Scripts\python y Scripts quedaron vacías, limpiarlas para que -Parcial sea exacto
-    for d in (os.path.dirname(destino), os.path.dirname(os.path.dirname(destino))):
+    for pycache in (os.path.join(pythonpath, "__pycache__"), os.path.join(scripts, "__pycache__")):
+        if os.path.isdir(pycache):
+            shutil.rmtree(pycache, ignore_errors=True)
+    # Si las carpetas pythonpath, Scripts\python y Scripts quedaron vacías, limpiarlas para que -Parcial sea exacto
+    for d in (pythonpath, scripts, os.path.dirname(scripts)):
         try:
             if os.path.isdir(d) and not os.listdir(d):
                 os.rmdir(d)
@@ -511,7 +560,7 @@ def main():
                 for ev_nom, _ in EVENTOS_APLICACION:
                     if cfg_ev.hasByName(ev_nom):
                         cur_u = str(getattr(cfg_ev.getByName(ev_nom), "BindingURL", "") or "")
-                        if "motor_escritura.py$" in cur_u:
+                        if "motor_escritura.py$" in cur_u or (EVENTOS_PY + "$") in cur_u:
                             cfg_ev.removeByName(ev_nom)
                             cambio_ev = True
                 if cambio_ev:

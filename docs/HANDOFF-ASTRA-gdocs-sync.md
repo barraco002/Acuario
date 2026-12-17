@@ -183,6 +183,8 @@ Valor y esfuerzo estimados por mí (A = alto, M = medio, B = bajo). Ajusta tú.
 
 Alcance y verificación de la app OAuth (F0.2/F0.3) los decide el dueño antes de la Fase 1.
 
+**Regla de arquitectura para la Fase 1 (decisión del dueño, 2026-12-16):** el IR, el diff y el parcheo UNO van en módulos separados, cargados bajo demanda (por ejemplo `gdocs_ir.py`, `gdocs_diff.py`, `gdocs_parche_uno.py`), nunca dentro de `motor_escritura.py`. Detalle y lista de lo que hay que tocar al agregar un módulo: `AGENTS.md`, sección «Código Python y arranque».
+
 ## 9. Fuentes verificadas (2026-12-16)
 
 - **S1** Docs API `documents.batchUpdate` y `WriteControl` (`requiredRevisionId`, `targetRevisionId`; atomicidad del lote; `WriteMode EDIT/SUGGEST` en la referencia de `update_doc`): <https://developers.google.com/workspace/docs/api/reference/rest/v1/documents/batchUpdate> y buenas prácticas <https://developers.google.com/workspace/docs/api/how-tos/best-practices>.

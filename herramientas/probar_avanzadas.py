@@ -96,6 +96,33 @@ def main():
     m = lambda nombre, *args: lo.ejecutar_macro(ctx, nombre, args)  # noqa: E731
 
     with lo.Sesion(a.perfil, a.pipe) as ctx:
+        # ---------------- A60: arranque liviano (va primero: con el proceso recién abierto) ----------------
+        # Un documento oculto dispara OnViewCreated -> aquarius_eventos.py, que debe salir sin
+        # cargar el motor; la primera llamada a motor_escritura.py (puente) lo carga desde
+        # Scripts\python\pythonpath con el .pyc del instalador.
+        det60 = {}
+        ok60 = False
+        try:
+            prov60 = lo.servicio(ctx, "com.sun.star.script.provider.MasterScriptProviderFactory").createScriptProvider("")
+            cargado60 = lambda: prov60.getScript(  # noqa: E731
+                "vnd.sun.star.script:aquarius_eventos.py$motor_cargado?language=Python&location=user").invoke((), (), ())[0]
+            doc60 = lo.abrir_oculto(ctx, "private:factory/swriter")
+            try:
+                det60["tras_doc_oculto"] = cargado60()
+            finally:
+                doc60.close(True)
+            ruta60 = py_user(ctx, "ruta_modulo_motor")
+            det60["ruta"] = ruta60
+            det60["tras_llamada"] = cargado60()
+            ok60 = (det60["tras_doc_oculto"] is False and det60["tras_llamada"] is True
+                    and str(ruta60).lower().endswith("\\scripts\\python\\pythonpath\\motor_escritura.py")
+                    and os.path.exists(os.path.join(os.path.dirname(ruta60), "__pycache__",
+                                                    "motor_escritura.cpython-%d%d.pyc" % sys.version_info[:2])))
+        except Exception as e60:
+            det60["excepcion"] = repr(e60)[:160]
+        res(ok60, "A60", "Arranque liviano: un documento oculto no carga el motor; el motor sale de pythonpath con su .pyc",
+            det60)
+
         # ---------------- A01: Puente Obsidian de alta fidelidad + idempotencia ----------------
         nota_orig = os.path.join(TMP_DIR, "nota_obsidian_completa.md")
         md_entrada = (

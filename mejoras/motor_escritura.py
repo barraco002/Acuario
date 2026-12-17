@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """Motor avanzado de escritura para LibreOffice Writer (AQUARIUS; compatibilidad Dark Castle legacy).
 
-Se instala en <perfil>/user/Scripts/python/motor_escritura.py y se invoca en proceso desde la biblioteca Basic
+Se instala en <perfil>/user/Scripts/python/pythonpath/motor_escritura.py (con .pyc; lo expone el puente Scripts/python/motor_escritura.py) y se invoca en proceso desde la biblioteca Basic
 `Escritura` (sin abrir subprocesos salvo para verificar_tesis.py, que usa python-docx del sistema).
 
 Funciones principales:
@@ -781,8 +781,7 @@ def _log_fallo_registro_temp(ruta_temp, error):
     destino = _LOG_REGISTRO_TEMPORAL
     if not destino:
         try:
-            destino = os.path.join(os.path.dirname(os.path.abspath(__file__)),
-                                   "registro-temporales-obsidian.log")
+            destino = os.path.join(_dir_junto_motor(), "registro-temporales-obsidian.log")
         except Exception:
             destino = None
     if destino:
@@ -3450,6 +3449,24 @@ _CONTADOR_BASES = (unohelper.Base, XModifyListener, XSelectionChangeListener, XD
 _CALLBACK_BASES = (unohelper.Base, XCallback) if uno is not None else (object,)
 
 
+def _dir_junto_motor():
+    """Carpeta de los archivos que se instalan «junto al motor» ($(user)/Scripts/python).
+
+    En proceso, `__file__` puede venir como URL file:///; y el motor real vive en la
+    subcarpeta Scripts/python/pythonpath (con su .pyc), así que se sube un nivel.
+    Fuera de LibreOffice (pruebas desde el repo) es la carpeta `mejoras`."""
+    ruta = str(__file__ or "")
+    if ruta.lower().startswith("file:"):
+        try:
+            ruta = uno.fileUrlToSystemPath(ruta)
+        except Exception:
+            ruta = ruta[5:].lstrip("/\\")
+    carpeta = os.path.dirname(os.path.abspath(ruta))
+    if os.path.basename(carpeta).lower() == "pythonpath":
+        carpeta = os.path.dirname(carpeta)
+    return carpeta
+
+
 def _dir_scripts_python():
     def _norm(ruta):
         if ruta.lower().startswith("file:"):
@@ -3464,19 +3481,19 @@ def _dir_scripts_python():
     except Exception:
         pass
     try:
-        cands.append(os.path.dirname(_norm(__file__)))
+        cands.append(_dir_junto_motor())
     except Exception:
         pass
     for c in cands:
         if c and os.path.isdir(c):
             return c
-    return os.path.dirname(os.path.abspath(__file__))
+    return _dir_junto_motor()
 
 
 def _importar_modulo_local(nombre):
     import importlib.util
     carpeta = _dir_scripts_python()
-    for base in (carpeta, os.path.dirname(os.path.abspath(__file__))):
+    for base in (carpeta, _dir_junto_motor()):
         ruta = os.path.join(base, nombre + ".py")
         if os.path.exists(ruta):
             spec = importlib.util.spec_from_file_location("aq_mod_" + nombre, ruta)
@@ -4102,7 +4119,7 @@ def _ruta_overlay():
     except Exception:
         pass
     try:
-        cands.append(os.path.join(os.path.dirname(_norm(__file__)), "contador_overlay.py"))
+        cands.append(os.path.join(_dir_junto_motor(), "contador_overlay.py"))
     except Exception:
         pass
     for c in cands:
@@ -4549,7 +4566,7 @@ def _lanzar_script_ui(nombre_script, args):
     carpeta = _dir_scripts_python()
     ruta = os.path.join(carpeta, nombre_script)
     if not os.path.exists(ruta):
-        ruta = os.path.join(os.path.dirname(os.path.abspath(__file__)), nombre_script)
+        ruta = os.path.join(_dir_junto_motor(), nombre_script)
     if not os.path.exists(ruta):
         return f"Error: no encuentro {nombre_script}"
     proc = subprocess.Popen(
@@ -5084,7 +5101,7 @@ def recarga_segura_perfil(user_dir):
         py = _python_gui() or sys.executable
         ug_path = os.path.join(_dir_scripts_python(), "ui_guard.py")
         if not os.path.exists(ug_path):
-            ug_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui_guard.py")
+            ug_path = os.path.join(_dir_junto_motor(), "ui_guard.py")
         args = [py, ug_path, "esperar-y-relanzar", "--pid", str(os.getpid()), "--perfil", user_dir]
         if reabrir:
             args += ["--reabrir"] + reabrir

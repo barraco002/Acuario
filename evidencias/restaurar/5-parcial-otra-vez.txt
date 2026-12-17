@@ -1,6 +1,8 @@
-Copia del perfil actual: D:\temp\lo-pruebas\respaldos-prueba\perfil-20261208-131349-antes-de-restaurar
+Copia del perfil actual: D:\temp\lo-pruebas\respaldos-prueba\perfil-20261216-224711-antes-de-restaurar
 1/5 Biblioteca Escritura: menú, atajos y barra...
 desinstalado: 0 atajos, 0 menu(s), barra si estaba, motor_py=False y biblioteca Escritura
+estados de ventana de fabrica repuestos (6 propiedades): barra Formato y panel lateral visibles (si el lateral no aparece al abrir, activalo una vez en Ver > Barra lateral)
+aviso: el acceso directo «Escritura Dark Castle» ejecuta reparar-ui y volveria a podar la interfaz; despues de desinstalar abre LibreOffice con su icono normal
 nota: se conserva D:\Claude\libreoffice-dark-castle\datos (registro-sprints.csv, respaldos-notas, exportaciones) y tus plantillas; borralo a mano si ya no lo quieres
 2/5 Ajustes de la Fase 1...
 IGUAL     Enabled                              = True
@@ -17,6 +19,9 @@ IGUAL     ViewPDFAfterExport                   = False
 IGUAL     TextBoundaries                       = True
 IGUAL     ShowOutlineContentVisibilityButton   = False
 IGUAL     SmoothScroll                         = False
+IGUAL     ShowRulers                           = True
+IGUAL     HorizontalRuler                      = True
+IGUAL     VerticalRuler                        = False
 IGUAL     CharBackgroundToHighlighting         = False
 IGUAL     ReplaceDoubleQuote                   = True
 IGUAL     DoubleQuoteAtStart                   = None
@@ -29,4 +34,5 @@ registro: D:\temp\lo-pruebas\aplicado-idioma-restaurar.json
 FAIL: 0
 4/5 Plantillas...
 5/5 Colores del tema Dark Castle...
+   El esquema vuelve a sus colores de antes de las mejoras (también los de los autores).
 Listo: se quitaron las mejoras y el tema Dark Castle quedó como antes de ellas.

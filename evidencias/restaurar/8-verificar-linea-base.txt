@@ -1,8 +1,8 @@
 Perfil: file:///D:/temp/lo-pruebas/perfil-restaurar-total (D:\temp\lo-pruebas\perfil-restaurar-total\user) | Gate: D:\Claude\libreoffice-dark-castle\datos\gate.json
 PASS     V02  registrymodifications.xcu es XML valido
-PASS     V01  LibreOffice 26.2.7.2
-PASS     V03  Tema Dark Castle activo (esquema, apariencia, iconos)
-PASS     V04  Plantilla por defecto de Writer = Dark Castle.ott y existe
+PASS     V01  LibreOffice 26.8.3.1
+FAIL     V03  Tema AQUARIUS activo (esquema, apariencia, iconos)  -> CurrentColorScheme='Dark Castle' (esp='AQUARIUS'), SymbolStyle='colibre_dark' (esp='sifr_dark_svg')
+FAIL     V04  Plantilla por defecto de Writer = AQUARIUS.ott y existe  -> file:///D:/temp/lo-pruebas/perfil-restaurar-total/user/template/Dark%20Castle.ott
 PASS     V10  AutoSave/Enabled = True
 FAIL     V11  AutoSave/TimeIntervall = 2  -> actual: 10
 FAIL     V12  AutoSave/UserAutoSaveEnabled = True  -> actual: False
@@ -17,6 +17,8 @@ FAIL     V20  Export/ViewPDFAfterExport = True  -> actual: False
 FAIL     V21  Display/TextBoundaries = False  -> actual: True
 FAIL     V22  Display/ShowOutlineContentVisibilityButton = True  -> actual: False
 FAIL     V26  Window/SmoothScroll = True  -> actual: False
+FAIL     V28  Window/ShowRulers = False  -> actual: True
+FAIL     V89  Window/HorizontalRuler = False  -> actual: True
 FAIL     V27  Export/CharBackgroundToHighlighting = True  -> actual: False
 PASS     V23  AutoCorrect/ReplaceDoubleQuote = True
 FAIL     V24  AutoCorrect/DoubleQuoteAtStart = 171  -> actual: None
@@ -40,20 +42,31 @@ FAIL     V44  Ctrl+Alt+- -> InsertarRaya  -> writer='' global=''
 FAIL     V46  Ctrl+Alt+Shift+D -> NormalizarTipografia  -> writer='' global=''
 FAIL     V47  Ctrl+Alt+Shift+A -> AnalizarProsa  -> writer='' global=''
 FAIL     V48  Ctrl+Alt+Shift+E -> InsertarSeparadorEscena  -> writer='' global=''
-FAIL     V45  Menu Escritura completo y barra Escritura  -> no existe el menu Escritura; falta la barra Escritura (G8)
-FAIL     V81  motor_escritura.py instalado coincide con el fuente (v3.1)  -> instalado=falta
+FAIL     V49  Ctrl+Alt+Shift+C -> AlternarContador  -> writer='' global=''
+FAIL     V54  Ctrl+Alt+A -> AbrirPaletaComandos  -> writer='' global=''
+FAIL     V55  Ctrl+Alt+Shift+G -> SincronizarGoogleDocs  -> writer='' global=''
+FAIL     V45  Menu Escritura completo (espacio word)  -> no existe el menu Escritura
+FAIL     V81  Motor (pythonpath), puente motor_escritura.py y aquarius_eventos.py coinciden con el fuente  -> difieren o faltan: pythonpath\motor_escritura.py, motor_escritura.py, aquarius_eventos.py
+FAIL     V95  Caché .pyc del motor y sus módulos al día (hash del fuente)  -> motor_escritura.py sin .pyc; gdocs_sync.py sin .pyc; ui_guard.py sin .pyc; herramientas_prosa.py sin .pyc; estudio_temas.py sin .pyc
 FAIL     V83  Escritura.bas instalada: lista_tipografias, SoloDigitos, ayuda en dos partes  -> falta alguna pieza nueva (biblioteca vieja o sin instalar)
 FAIL     V50  Plantilla Trabajo académico APA 7.ott en user\template  -> no existe
 FAIL     V52  Plantilla Manuscrito literario.ott en user\template  -> no existe
 FAIL     V53  Plantilla Escrito judicial.ott en user\template  -> no existe
-FAIL     V51  Dark Castle.ott tiene el estilo 'Separador de escena' (T3.2, P2)  -> no lo tiene
-FAIL     V84  Contenido .ott: interlineado 150%, sin estilos ajenos ni textos fijos  -> [Errno 2] No such file or directory: 'D:\\temp\\lo-pruebas\\perfil-restaurar-total\\user\\template\\Trabajo académico APA 7.ott'
+FAIL     V51  AQUARIUS.ott tiene el estilo 'Separador de escena' (T3.2, P2)  -> no lo tiene
+FAIL     V84  Contenido .ott: interlineado 150%, sin estilos ajenos ni textos fijos  -> [Errno 2] No such file or directory: 'D:\\temp\\lo-pruebas\\perfil-restaurar-total\\user\\template\\AQUARIUS.ott'
+FAIL     V85  Caches .pack de las plantillas presentes (incl. AQUARIUS.ott)  -> AQUARIUS.ott, Trabajo académico APA 7.ott, Manuscrito literario.ott, Escrito judicial.ott
+FAIL     V86  Autotextos de escritura (finsep/notasesc/findoc) en mytexts  -> finsep, notasesc, findoc
+FAIL     V87  contador_overlay.py instalado coincide con el fuente  -> instalado=falta
+FAIL     V90  Modulos Powerhouse y manifiestos instalados coinciden con el fuente  -> gdocs_sync.py difiere o falta; ui_guard.py difiere o falta; ui_manifest.json difiere o falta; aquarius_theme.json difiere o falta; herramientas_prosa.py difiere o falta; estudio_temas.py difiere o falta; auditor_prosa_ui.py difiere o falta
+FAIL     V94  ApplicationEvents/Bindings conectados a HUD y Google Docs Sync  -> OnViewCreated falta; OnFocus falta; OnSaveDone falta; OnSaveAsDone falta
+FAIL     V91  XCU: esquema activo AQUARIUS == JSON y AQUARIUS preservado  -> nodos=0; DocColor=None; AppBackground=None; DocBoundaries=None; TableBoundaries=None; FontColor=None
+FAIL     V92  Estilos de AQUARIUS.ott == template_styles del JSON (H1/H2/enfasis/enlace/nota, Segoe UI 12)  -> algun estilo difiere del JSON
 PASS     V60  Ortografia es-PE y sinonimos
 FAIL     V61  Nombres propios aprobados validos  -> Haerin, Belenger, Eli, Casatorio, Arauco, Avendaño, Valdez, Darien, Astridia, Chauca
 FAIL     V62  Tildes aprobadas en   -> sin archivo acor_es*.dat
 FAIL     V63  Autotextos legales aprobados en ['mytexts']  -> faltan: caf, ca, acaf, a594cpc, caaca, caa, cafop, cn2195, dln295, cpcc
 OMITIDO  V64  LanguageTool configurado  -> G6 = a
-FAIL     V70  Contraste WCAG sin pares bajos (contraste.py)  -> pares bajos: 21
+FAIL     V70  Contraste WCAG sin pares bajos (contraste.py)  -> pares bajos: 1
 OMITIDO  V71  Dialogos de LibreOffice (oscuros)  -> G10 sin respuesta o no
 PASS     V80  evidencias\fidelidad-obsidian.md existe
-Resumen: 9 PASS, 39 FAIL, 9 OMITIDO, 0 AVISO
+Resumen: 7 PASS, 54 FAIL, 9 OMITIDO, 0 AVISO

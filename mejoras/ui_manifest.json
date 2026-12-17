@@ -679,11 +679,11 @@
   "xcu_events": [
     {
       "event": "OnViewCreated",
-      "url": "vnd.sun.star.script:motor_escritura.py$evento_vista_creada?language=Python&location=user"
+      "url": "vnd.sun.star.script:aquarius_eventos.py$evento_vista_creada?language=Python&location=user"
     },
     {
       "event": "OnFocus",
-      "url": "vnd.sun.star.script:motor_escritura.py$evento_foco_vista?language=Python&location=user"
+      "url": "vnd.sun.star.script:aquarius_eventos.py$evento_foco_vista?language=Python&location=user"
     },
     {
       "event": "OnSaveDone",

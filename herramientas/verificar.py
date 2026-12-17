@@ -495,16 +495,44 @@ def verificar(ctx, a, gate, user, xcu):
     ok(not detalle, "V45", "Menu Escritura completo%s" % (" y barra estandar podada" if (_ws_activo == "aquarius" and gate_dice(gate, "G8")) else " (espacio %s)" % _ws_activo),
        "; ".join(detalle))
 
-    # V81 el motor Python instalado es exactamente el fuente del proyecto
-    ruta_motor = os.path.join(user, "Scripts", "python", "motor_escritura.py")
-    ruta_fuente = os.path.join(PROYECTO, "mejoras", "motor_escritura.py")
+    # V81 el motor Python instalado es exactamente el fuente del proyecto: el motor real en
+    # Scripts\python\pythonpath, el puente con su nombre de siempre y el modulo de ganchos de arranque
+    _sp81 = os.path.join(user, "Scripts", "python")
+    ruta_motor = os.path.join(_sp81, "pythonpath", "motor_escritura.py")
+    _pares81 = (
+        (ruta_motor, os.path.join(PROYECTO, "mejoras", "motor_escritura.py")),
+        (os.path.join(_sp81, "motor_escritura.py"), os.path.join(PROYECTO, "mejoras", "motor_escritura_puente.py")),
+        (os.path.join(_sp81, "aquarius_eventos.py"), os.path.join(PROYECTO, "mejoras", "aquarius_eventos.py")),
+    )
     try:
         huella = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
-        igual = os.path.exists(ruta_motor) and huella(ruta_motor) == huella(ruta_fuente)
-        ok(igual, "V81", "motor_escritura.py instalado coincide con el fuente (v3.2)",
-           "instalado=%s" % (ruta_motor if os.path.exists(ruta_motor) else "falta"))
+        _mal81 = [os.path.relpath(i, _sp81) for i, f in _pares81 if not os.path.exists(i) or huella(i) != huella(f)]
+        ok(not _mal81, "V81", "Motor (pythonpath), puente motor_escritura.py y aquarius_eventos.py coinciden con el fuente",
+           "difieren o faltan: %s" % ", ".join(_mal81))
     except Exception as e:
-        res("FAIL", "V81", "motor_escritura.py instalado coincide con el fuente (v3.2)", e)
+        res("FAIL", "V81", "Motor (pythonpath), puente motor_escritura.py y aquarius_eventos.py coinciden con el fuente", e)
+
+    # V95 cache .pyc vigente: LibreOffice no escribe .pyc (dont_write_bytecode), asi que el
+    # instalador lo deja compilado; uno viejo o ausente no rompe nada pero hace lento el arranque
+    try:
+        import importlib.util as _iu95
+        _mal95 = []
+        for _py95 in [ruta_motor] + [os.path.join(_sp81, x) for x in
+                                     ("gdocs_sync.py", "ui_guard.py", "herramientas_prosa.py", "estudio_temas.py")]:
+            _pyc95 = _iu95.cache_from_source(_py95)
+            if not os.path.exists(_pyc95):
+                _mal95.append("%s sin .pyc" % os.path.basename(_py95))
+                continue
+            with open(_pyc95, "rb") as _f95:
+                _cab95 = _f95.read(16)
+            _flags95 = int.from_bytes(_cab95[4:8], "little")
+            with open(_py95, "rb") as _f95:
+                _hash95 = _iu95.source_hash(_f95.read())
+            if _cab95[:4] != _iu95.MAGIC_NUMBER or _flags95 != 3 or _cab95[8:16] != _hash95:
+                _mal95.append("%s .pyc viejo o de otra version" % os.path.basename(_py95))
+        ok(not _mal95, "V95", "Caché .pyc del motor y sus módulos al día (hash del fuente)", "; ".join(_mal95))
+    except Exception as e:
+        res("FAIL", "V95", "Caché .pyc del motor y sus módulos al día (hash del fuente)", e)
 
     # V83 la biblioteca Basic instalada trae las piezas nuevas (tipografia desde el motor, validador, ayuda en dos partes)
     ok("lista_tipografias" in fuente and tiene("SoloDigitos") and tiene("NombresTipografiasEn")
@@ -621,10 +649,10 @@ def verificar(ctx, a, gate, user, xcu):
     try:
         _cfg_ev94 = lo.config(ctx, "/org.openoffice.Office.Events/ApplicationEvents/Bindings")
         _esperados94 = {
-            "OnViewCreated": "evento_vista_creada",
-            "OnFocus": "evento_foco_vista",
-            "OnSaveDone": "evento_documento_guardado",
-            "OnSaveAsDone": "evento_documento_guardado",
+            "OnViewCreated": "aquarius_eventos.py$evento_vista_creada",
+            "OnFocus": "aquarius_eventos.py$evento_foco_vista",
+            "OnSaveDone": "motor_escritura.py$evento_documento_guardado",
+            "OnSaveAsDone": "motor_escritura.py$evento_documento_guardado",
         }
         _mal94 = []
         for _ev94, _fn94 in _esperados94.items():
@@ -632,7 +660,7 @@ def verificar(ctx, a, gate, user, xcu):
                 _mal94.append("%s falta" % _ev94)
             else:
                 _u94 = str(getattr(_cfg_ev94.getByName(_ev94), "BindingURL", "") or "")
-                if ("motor_escritura.py$" + _fn94) not in _u94:
+                if _fn94 not in _u94:
                     _mal94.append("%s=%s" % (_ev94, _u94))
         ok(not _mal94, "V94", "ApplicationEvents/Bindings conectados a HUD y Google Docs Sync", "; ".join(_mal94))
     except Exception as e:

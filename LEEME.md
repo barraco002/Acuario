@@ -94,6 +94,8 @@ Están en **Archivo > Nuevo > Plantillas > Mis plantillas** y también directo e
 
 ## Diagnóstico y reversión
 
+**Cómo arranca el motor (desde dic/2026):** al abrir Writer, LibreOffice solo carga `Scripts\python\aquarius_eventos.py` (menos de 100 líneas). Ese módulo no hace nada en ventanas ocultas o que no son de Writer y, en una ventana de Writer visible, carga el motor desde `Scripts\python\pythonpath\motor_escritura.py` con su `.pyc` ya compilado por el instalador (el Python de LibreOffice no lo crea solo). `Scripts\python\motor_escritura.py` es un puente pequeño para que menús, atajos y macros sigan funcionando igual. Si `verificar.py` marca **V95** (caché `.pyc` vieja), basta con volver a instalar; sin `.pyc` todo funciona igual, solo arranca más lento.
+
 Con LibreOffice cerrado, para comprobar la salud del perfil o limpiar un `.lock` huérfano tras un apagón:
 
 ```powershell
