@@ -1714,18 +1714,40 @@ def main():
         with open(ruta_met56, "w", encoding="utf-8") as f56:
             f56.write("palabras")
 
-        def _leer56():
-            _t56.sleep(0.55)
-            with open(ruta_json56, encoding="utf-8") as f:
-                return _json56.load(f)
+        def _leer_crudo56():
+            try:
+                with open(ruta_json56, encoding="utf-8") as f:
+                    return _json56.load(f)
+            except (OSError, ValueError):
+                return {}
 
-        def _caso56(texto, seleccionar_todo=False):
+        def _leer56(cumple=None, ts_previo=None, limite=4.0):
+            # Espera por condición, no por reloj: el trailing-edge del contador emite
+            # a +0.45 s y luego hace UNO + E/S de progreso (30–150 ms medidos, más
+            # bajo la carga de la suite). Un sleep fijo de 0.55 s dejaba <=100 ms de
+            # margen y A56 fallaba de forma intermitente leyendo la emisión anterior.
+            # Se exige una emisión NUEVA (ts mayor) que cumpla el predicado; si no
+            # llega en `limite`, se devuelve la última lectura para que el caso falle
+            # con su valor real.
+            fin = _t56.time() + limite
+            d = {}
+            while True:
+                d = _leer_crudo56()
+                nueva = ts_previo is None or int(d.get("ts", 0) or 0) > ts_previo
+                if d and nueva and (cumple is None or cumple(d)):
+                    return d
+                if _t56.time() >= fin:
+                    return d
+                _t56.sleep(0.05)
+
+        def _caso56(texto, seleccionar_todo=False, cumple=None):
+            ts_previo = int(_leer_crudo56().get("ts", 0) or 0)
             doc56.Text.setString(texto)
             if seleccionar_todo:
                 vc = doc56.CurrentController.getViewCursor()
                 vc.gotoStart(False)
                 vc.gotoEnd(True)
-            return _leer56()
+            return _leer56(cumple, ts_previo)
 
         ok56 = True
         det56 = []
@@ -1734,7 +1756,7 @@ def main():
             # Texto previo ANTES de arrancar el contador: no debe sumarse a hoy.
             doc56.Text.setString("palabras que ya estaban antes de abrir el contador")
             r_ini56 = py_user(ctx, "iniciar_contador", doc56, ruta_json56, ruta_met56, False)
-            d56 = _leer56()
+            d56 = _leer56(lambda d: "palabras_hoy" in d)
             ok56 = ok56 and d56.get("palabras_hoy") == 0
             det56.append(("previo", d56.get("palabras_hoy")))
 
@@ -1748,23 +1770,25 @@ def main():
                 ("seleccion", "uno dos tres cuatro", True, 4, 4),
             ]
             for nombre, txt, sel_todo, esp_pal, esp_sel in casos56:
-                d = _caso56(txt, sel_todo)
+                # Los esperados de casos consecutivos difieren, así que una emisión
+                # vieja nunca satisface el predicado del caso siguiente.
+                d = _caso56(txt, sel_todo, lambda d, p=esp_pal, s=esp_sel:
+                            d.get("palabras") == p and d.get("sel_palabras", 0) == s)
                 if d.get("palabras") != esp_pal or d.get("sel_palabras", 0) != esp_sel:
                     ok56 = False
                     det56.append((nombre, d.get("palabras"), d.get("sel_palabras")))
             # Borrar todo no deja negativos; luego texto nuevo suma.
-            _caso56("")
-            d56b = _leer56()
-            ok56 = ok56 and d56b.get("palabras_hoy", -1) >= 0
-            _caso56("cinco palabras nuevas para hoy")
-            d56c = _leer56()
+            d56b = _caso56("", cumple=lambda d: d.get("palabras") == 0)
+            ok56 = ok56 and d56b.get("palabras") == 0 and d56b.get("palabras_hoy", -1) >= 0
+            d56c = _caso56("cinco palabras nuevas para hoy", cumple=lambda d: d.get("palabras") == 5)
             hoy_final = d56c.get("palabras_hoy")
             ok56 = ok56 and hoy_final == 5
             py_user(ctx, "detener_contador")
             # Reabrir el contador: el acumulado del dia persiste y el texto existente no se suma.
             doc56.Text.setString("texto existente al reabrir")
+            ts_reabrir56 = int(_leer_crudo56().get("ts", 0) or 0)
             py_user(ctx, "iniciar_contador", doc56, ruta_json56, ruta_met56, False)
-            d56d = _leer56()
+            d56d = _leer56(lambda d: d.get("palabras") == 4, ts_reabrir56)
             ok56 = ok56 and d56d.get("palabras_hoy") == hoy_final
             det56.append(("tras_reabrir", hoy_final, d56d.get("palabras_hoy")))
         finally:
