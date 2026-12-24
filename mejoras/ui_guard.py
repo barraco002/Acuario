@@ -123,6 +123,8 @@ def estado_workspace_defecto():
         "session_goal_words": 500,
         "dialogue_style": "raya",
         "page_preset": "word_a4",
+        "application_appearance_override": None,
+        "symbol_style_override": None,
     }
 
 
@@ -156,6 +158,13 @@ def escribir_estado_workspace(user_dir, estado):
             limpio[k] = v
     if limpio.get("workspace") not in ESPACIOS_VALIDOS:
         limpio["workspace"] = DEFAULT_WORKSPACE
+    try:
+        apar_override = int(limpio.get("application_appearance_override")) if limpio.get("application_appearance_override") is not None else None
+    except Exception:
+        apar_override = None
+    limpio["application_appearance_override"] = apar_override if apar_override in (1, 2) else None
+    icono_override = limpio.get("symbol_style_override")
+    limpio["symbol_style_override"] = str(icono_override).strip() or None if isinstance(icono_override, str) else None
     tmp = ruta + ".tmp"
     with open(tmp, "w", encoding="utf-8", newline="\n") as f:
         json.dump(limpio, f, ensure_ascii=False, indent=2)
@@ -185,8 +194,14 @@ def construir_manifiesto_efectivo(man_base, estado, ruta_temas=None):
 
     if tema_obj and tema_obj.get("palette"):
         sch_name = tema_obj.get("scheme_name") or "AQUARIUS"
-        sym = tema_obj.get("symbol_style") or "colibre_dark_svg"
-        app_app = str(tema_obj.get("application_appearance", 2))
+        if et_mod and hasattr(et_mod, "icono_efectivo"):
+            sym = et_mod.icono_efectivo(estado, tema_obj)
+        else:
+            sym = tema_obj.get("symbol_style") or "colibre_dark_svg"
+        if et_mod and hasattr(et_mod, "apariencia_efectiva"):
+            app_app = str(et_mod.apariencia_efectiva(estado, tema_obj))
+        else:
+            app_app = str(tema_obj.get("application_appearance", 2))
         lo_theme = str(tema_obj.get("libreoffice_theme", 1))
         use_white = "true" if tema_obj.get("use_only_white_doc", False) else "false"
         visibles = tema_obj.get("visibles") or {"Links": True, "LinksVisited": True, "Shadow": True}
@@ -210,6 +225,23 @@ def construir_manifiesto_efectivo(man_base, estado, ruta_temas=None):
         app_app = "2"
         lo_theme = "1"
         use_white = "false"
+
+    # Overrides explícitos también valen si el tema no pudo resolverse.
+    _ov_ap = (estado or {}).get("application_appearance_override")
+    try:
+        if _ov_ap is not None and int(_ov_ap) in (1, 2):
+            app_app = str(int(_ov_ap))
+    except Exception:
+        pass
+    _ov_ic = (estado or {}).get("symbol_style_override")
+    if isinstance(_ov_ic, str) and _ov_ic.strip():
+        _validos_ic = None
+        try:
+            _validos_ic = {c[0] for c in (et_mod.ICONOS_DISPONIBLES if et_mod else ())}
+        except Exception:
+            _validos_ic = None
+        if _validos_ic is None or _ov_ic.strip() in _validos_ic:
+            sym = _ov_ic.strip()
 
     rulers_val = "true" if show_rulers else "false"
     status_val = "true" if show_statusbar else "false"
@@ -427,6 +459,36 @@ def _valor_efectivo(root, man):
         prefijo = tok["prefijo_ok"]
         actual_tok = actual[:len(prefijo)] if actual else None
         filas.append(("Views swriter/10336 Data token (H=oculto)", actual_tok, prefijo))
+
+    ev_path = man.get("events_path") or ""
+    if ev_path and man.get("xcu_events"):
+        ev_items = por_path.get(ev_path, ())
+        ev_pref = ev_path + "/"
+        ev_leaf = [
+            (p, idx, it)
+            for p, lst in por_path.items()
+            if p and p.startswith(ev_pref)
+            for idx, it in lst
+        ]
+        for ev in man.get("xcu_events", []):
+            enom = ev["event"]
+            suf_ev = "BindingType['%s']" % enom
+            suf_ev2 = "['%s']" % enom
+            hallados_ev = []
+            for idx, it in ev_items:
+                for nodo in it:
+                    if _loc(nodo) == "node" and nodo.get(q(NS_OOR, "name")) == enom:
+                        hallados_ev.append((idx, nodo))
+            for p, idx, it in ev_leaf:
+                if p.endswith(suf_ev) or p.endswith(suf_ev2):
+                    hallados_ev.append((idx, it))
+            hallados_ev.sort(key=lambda par: par[0])
+            act_url = None
+            for _idx, el in hallados_ev:
+                for nm, val in _props_de(el):
+                    if nm == "BindingURL":
+                        act_url = val
+            filas.append(("ApplicationEvent %s" % enom, act_url, ev["url"]))
     return filas
 
 
@@ -561,6 +623,35 @@ def _aplicar_xcu(root, man):
                 path = otra.get(q(NS_OOR, "path")) or ""
                 if path.startswith(states_path + "/") and path.endswith(sufijo) and any(nm in s["props"] for nm, _ in _props_de(otra)):
                     root.remove(otra)
+    # 4) ApplicationEvents/Bindings: autolanzador de HUD y sincronizacion Google Docs al guardar.
+    ev_path = man.get("events_path")
+    if ev_path and man.get("xcu_events"):
+        for ev in man.get("xcu_events", []):
+            enom = ev["event"]
+            eurl = ev["url"]
+            ev_nodos = []
+            for it in _items(root):
+                if it.get(q(NS_OOR, "path")) == ev_path:
+                    if any(_loc(nodo) == "node" and nodo.get(q(NS_OOR, "name")) == enom for nodo in it):
+                        ev_nodos.append(it)
+            if ev_nodos:
+                it0 = ev_nodos[0]
+                nodo = [n for n in it0 if _loc(n) == "node" and n.get(q(NS_OOR, "name")) == enom][0]
+                _fijar_prop(nodo, "BindingURL", eurl)
+                for sobra in ev_nodos[1:]:
+                    root.remove(sobra)
+            else:
+                it = _nuevo_item(ev_path)
+                nodo = ET.SubElement(it, "node")
+                nodo.set(q(NS_OOR, "name"), enom)
+                nodo.set(q(NS_OOR, "op"), "replace")
+                _fijar_prop(nodo, "BindingURL", eurl)
+                root.append(it)
+            suf_ev = "['%s']" % enom
+            for otra in list(_items(root)):
+                p_o = otra.get(q(NS_OOR, "path")) or ""
+                if p_o.startswith(ev_path + "/") and p_o.endswith(suf_ev):
+                    root.remove(otra)
     return root
 
 
@@ -631,7 +722,7 @@ def _estado_standardbar(ruta, man):
     modo = man.get("standardbar_modo", "podado")
     if modo == "nativo":
         if es_standardbar_podada(ruta, man):
-            return ("DRIFT", "standardbar podada de Aquarius presente en espacio no destructivo (debe retirarse)")
+            return ("DRIFT", "standardbar podada de Acuario presente en espacio no destructivo (debe retirarse)")
         if not os.path.exists(ruta):
             return ("OK", "barra estandar nativa intacta (sin poda destructiva)")
         return ("OK", "standardbar.xml personalizado del usuario preservado")
@@ -910,7 +1001,7 @@ def reparar(user_dir, man=None, forzar=False):
                     os.remove(pack)
             except Exception:
                 pass
-            filas.append("standardbar podada de Aquarius retirada (modo nativo no destructivo)")
+            filas.append("standardbar podada de Acuario retirada (modo nativo no destructivo)")
         else:
             filas.append("standardbar nativo/usuario intacto")
     else:

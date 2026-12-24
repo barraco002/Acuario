@@ -10,6 +10,9 @@ datos/*
 evidencias/**/*.png
 evidencias/**/*.jpg
 
+# Espacio de trabajo de agentes (ledger de planes)
+.superpowers/
+
 # Generados
 __pycache__/
 *.pyc

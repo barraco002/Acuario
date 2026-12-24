@@ -457,14 +457,14 @@ def main():
         texto_bas = open(ruta_bas, encoding="utf-8", errors="replace").read()
         n_viejo = texto_bas.count("reparar-dark-castle.cmd")
         n_nuevo = texto_bas.count("reparar-aquarius.cmd")
-        titulo_ok = "UI AQUARIUS" in texto_bas  # DEUDA: F3.2 renombro los titulos a AQUARIUS
+        titulo_ok = "UI ACUARIO" in texto_bas  # DEUDA: F3.2 renombro los titulos a AQUARIUS
     except Exception as exc:
         n_viejo = n_nuevo = -1
         titulo_ok = False
         texto_bas = "ERROR %r" % (exc,)
     res(n_viejo == 0 and n_nuevo == 3 and titulo_ok, "L11",
-        "Escritura.bas ordena reparar-aquarius.cmd (3 sitios) y los titulos dicen «UI AQUARIUS»",
-        "viejo=%r nuevo=%r tituloAQUARIUS=%s" % (n_viejo, n_nuevo, titulo_ok))
+        "Escritura.bas ordena reparar-aquarius.cmd (3 sitios) y los titulos dicen «UI ACUARIO»",
+        "viejo=%r nuevo=%r tituloACUARIO=%s" % (n_viejo, n_nuevo, titulo_ok))
 
     # ---------------- L12 (DEUDA B9): sys.executable es el primer candidato real de buscar_python ----------------
     try:

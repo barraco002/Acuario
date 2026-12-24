@@ -24,6 +24,7 @@ sys.path.insert(0, MEJORAS)
 
 import contador_overlay as ov  # noqa: E402
 import estudio_temas as et  # noqa: E402
+import gdocs_sync as gd  # noqa: E402
 import herramientas_prosa as hp  # noqa: E402
 import motor_escritura as motor  # noqa: E402
 import ui_guard  # noqa: E402
@@ -344,6 +345,476 @@ def main():
     res(ok_ph13, "PH13",
         "Motor editorial incremental (42.000+ pal.): caché por hash, debounce y edición O(1) < 25 ms",
         "pal=%d ms1=%.2f ms2=%.2f hits=%d cats=%s" % (total_pal_ms, ms_1, ms_2, inc.cache_hits, sorted(cats2)))
+
+    # ---------------- PH14: Google Docs OAuth2 PKCE + Drive v3 sync state machine (mock HTTP) ----------------
+    with tempfile.TemporaryDirectory() as tmp14:
+        cfg_json14 = json.dumps({
+            "installed": {
+                "client_id": "123-abc.apps.googleusercontent.com",
+                "client_secret": "sec_123",
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token",
+            }
+        })
+        parsed14 = gd.parsear_credenciales_google(cfg_json14)
+        gd.guardar_client_config(cfg_json14, base_dir=tmp14)
+        ver14, chal14 = gd.generar_pkce()
+        url_auth14 = gd.construir_url_autorizacion(parsed14["client_id"], "http://127.0.0.1:9999/callback", "st1", chal14)
+
+        estado_remoto14 = {"mtime": "2026-12-16T10:00:00Z", "docx": b"DOCX_REMOTE_V1"}
+
+        def _mock_http14(method, url, headers=None, body=None, timeout=25):
+            if "oauth2.googleapis.com/token" in url:
+                bstr = (body or b"").decode("utf-8", "replace")
+                if "grant_type=authorization_code" in bstr:
+                    return (200, {}, json.dumps({
+                        "access_token": "tok_a1", "refresh_token": "ref_1", "expires_in": 3600
+                    }).encode("utf-8"))
+                return (200, {}, json.dumps({
+                    "access_token": "tok_a2", "expires_in": 3600
+                }).encode("utf-8"))
+            if "googleapis.com/upload/drive/v3/files" in url and method == "POST":
+                return (200, {}, json.dumps({
+                    "id": "gdoc_1", "name": "Capitulo 1",
+                    "modifiedTime": estado_remoto14["mtime"],
+                    "webViewLink": "https://docs.google.com/document/d/gdoc_1/edit",
+                }).encode("utf-8"))
+            if "googleapis.com/upload/drive/v3/files/gdoc_1" in url and method == "PATCH":
+                estado_remoto14["mtime"] = "2026-12-16T10:05:00Z"
+                return (200, {}, json.dumps({
+                    "id": "gdoc_1", "name": "Capitulo 1",
+                    "modifiedTime": estado_remoto14["mtime"],
+                    "webViewLink": "https://docs.google.com/document/d/gdoc_1/edit",
+                }).encode("utf-8"))
+            if "/files/gdoc_1/export" in url:
+                return (200, {}, estado_remoto14["docx"])
+            if "/files/gdoc_1" in url and method == "GET":
+                return (200, {}, json.dumps({
+                    "id": "gdoc_1", "name": "Capitulo 1",
+                    "modifiedTime": estado_remoto14["mtime"],
+                    "webViewLink": "https://docs.google.com/document/d/gdoc_1/edit",
+                    "trashed": False,
+                }).encode("utf-8"))
+            return (404, {}, b'{"error":{"message":"not found"}}')
+
+        tok14 = gd.intercambiar_codigo_oauth("code1", ver14, "http://127.0.0.1:9999/callback", parsed14, _http_fn=_mock_http14)
+        tok14["expires_at"] = 0  # forzar refresh
+        tok14["email"] = "joseph@example.com"
+        gd.guardar_token(tok14, base_dir=tmp14)
+        tok_ref14 = gd.asegurar_token_valido(base_dir=tmp14, _http_fn=_mock_http14)
+
+        doc_local14 = os.path.join(tmp14, "Capitulo 1.odt")
+        with open(doc_local14, "wb") as fl14:
+            fl14.write(b"ODT_V1")
+        cre14 = gd.crear_google_doc_desde_docx("Capitulo 1", b"DOCX_V1", base_dir=tmp14, _http_fn=_mock_http14)
+        gd.guardar_vinculo(doc_local14, {
+            "local_path": doc_local14,
+            "doc_id": cre14["id"],
+            "doc_title": cre14["name"],
+            "doc_url": cre14["webViewLink"],
+            "auto_sync": True,
+            "last_remote_mtime": cre14["modifiedTime"],
+            "last_local_sha256": "sha_v1",
+            "last_status": "sincronizado",
+        }, base_dir=tmp14)
+
+        r_eq14 = gd.sincronizar_documento_datos(doc_local14, "Capitulo 1", b"DOCX_V1", local_content_sha256="sha_v1", base_dir=tmp14, _http_fn=_mock_http14)
+        r_push14 = gd.sincronizar_documento_datos(doc_local14, "Capitulo 1", b"DOCX_V2", local_content_sha256="sha_v2", base_dir=tmp14, _http_fn=_mock_http14)
+        estado_remoto14["mtime"] = "2026-12-16T10:10:00Z"
+        r_pull14 = gd.sincronizar_documento_datos(doc_local14, "Capitulo 1", b"DOCX_V2", local_content_sha256="sha_v2", base_dir=tmp14, _http_fn=_mock_http14)
+        r_conf14 = gd.sincronizar_documento_datos(doc_local14, "Capitulo 1", b"DOCX_V3", local_content_sha256="sha_v3", base_dir=tmp14, _http_fn=_mock_http14)
+        bk14 = gd.respaldar_archivo_local(doc_local14, base_dir=tmp14)
+        hud14 = gd.resumen_estado_para_hud(doc_local14, base_dir=tmp14)
+
+        ok_ph14 = (
+            "code_challenge_method=S256" in url_auth14
+            and ver14 and chal14 and ver14 != chal14
+            and tok_ref14["access_token"] == "tok_a2"
+            and r_eq14["estado"] == "sin_cambios"
+            and r_push14["estado"] == "sincronizado"
+            and r_pull14["estado"] == "pull" and r_pull14["remote_bytes"] == b"DOCX_REMOTE_V1"
+            and r_conf14["estado"] == "conflicto"
+            and os.path.isfile(bk14)
+            and hud14["conectado"] and hud14["vinculado"] and hud14["estado"] == "conflicto"
+        )
+        res(ok_ph14, "PH14",
+            "Google Docs Sync: PKCE OAuth2 + refresh + crear + in_sync/push/pull/conflicto + respaldo",
+            "eq=%s push=%s pull=%s conf=%s hud=%s" % (
+                r_eq14.get("estado"), r_push14.get("estado"), r_pull14.get("estado"),
+                r_conf14.get("estado"), hud14.get("estado")))
+
+    # ---------------- PH15: Chips visuales del HUD (Sprint por tiempo/palabras + pausa + Google Docs) ----------------
+    sp_t, rat_t, pau_t = ov.formatear_chip_sprint({
+        "inicio_ts": 1000.0, "ganadas": 120, "meta_min": 25, "meta_palabras": 0,
+        "pausado": False, "pausado_acum": 0.0,
+    }, ahora=1300.0)
+    sp_p, rat_p, pau_p = ov.formatear_chip_sprint({
+        "inicio_ts": 1000.0, "ganadas": 400, "meta_min": 0, "meta_palabras": 1000,
+        "pausado": True, "pausado_acum": 0.0, "pausa_desde_ts": 1240.0,
+    }, ahora=1500.0)
+    gd_ok = ov.formatear_chip_gdocs({"conectado": True, "vinculado": True, "estado": "sincronizado"})
+    gd_cf = ov.formatear_chip_gdocs({"conectado": True, "vinculado": True, "estado": "conflicto"})
+    gd_sy = ov.formatear_chip_gdocs({"conectado": True, "vinculado": True, "estado": "sincronizando"})
+    ok_ph15 = (
+        ov.formatear_tiempo_sprint(125) == "02:05"
+        and "20:00" in sp_t and "+120 pal." in sp_t and "24 ppm" in sp_t
+        and abs(rat_t - 0.2) < 1e-6 and not pau_t
+        and sp_p.startswith("⏸") and "+400/1000 pal." in sp_p and "100 ppm" in sp_p
+        and abs(rat_p - 0.4) < 1e-6 and pau_p
+        and gd_ok == ("☁ ✓", "ok") and gd_cf == ("☁ !", "warn") and gd_sy == ("☁ ↻", "ok")
+    )
+    res(ok_ph15, "PH15",
+        "HUD Sprint (cuenta regresiva, meta palabras, pausa, ppm) + chips estado Google Docs",
+        "t=%r p=%r gd=%r/%r/%r" % (sp_t, sp_p, gd_ok, gd_cf, gd_sy))
+
+    # ---------------- PH16: Migracion untitled->disco, autodeteccion OAuth, tiempo lectura, sprint custom y ui_guard events ----------------
+    with tempfile.TemporaryDirectory() as tmp16:
+        dl16 = os.path.join(tmp16, "Downloads")
+        os.makedirs(dl16, exist_ok=True)
+        cred_dl16 = os.path.join(dl16, "client_secret_999.apps.googleusercontent.com.json")
+        with open(cred_dl16, "w", encoding="utf-8") as fc16:
+            json.dump({"installed": {"client_id": "999.apps.googleusercontent.com"}}, fc16)
+        hallado16 = gd.buscar_credenciales_en_descargas([dl16])
+
+        gd.guardar_vinculo("untitled:Sin título 1", {
+            "local_path": "", "doc_id": "doc_mig_1", "doc_title": "Borrador", "auto_sync": True,
+        }, base_dir=tmp16)
+        ruta_fin16 = os.path.join(tmp16, "Capitulo Final.odt")
+        mig16 = gd.migrar_vinculo("untitled:Sin título 1", ruta_fin16, base_dir=tmp16)
+        v_old16 = gd.obtener_vinculo("untitled:Sin título 1", base_dir=tmp16)
+        v_new16 = gd.obtener_vinculo(ruta_fin16, base_dir=tmp16)
+
+        p_min16 = ov.parsear_entrada_sprint("30")
+        p_pal16 = ov.parsear_entrada_sprint("1200w")
+        p_err16 = ov.parsear_entrada_sprint("abc")
+        tl_0 = ov.formatear_tiempo_lectura(0)
+        tl_c = ov.formatear_tiempo_lectura(80)
+        tl_m = ov.formatear_tiempo_lectura(620)
+
+        man16 = ui_guard.construir_manifiesto_efectivo(ui_guard.cargar_manifest(), ui_guard.estado_workspace_defecto())
+        root16 = ET.fromstring(
+            '<?xml version="1.0" encoding="UTF-8"?>'
+            '<oor:items xmlns:oor="http://openoffice.org/2001/registry"/>'
+        )
+        drifts_pre16 = [k for (k, a, e) in ui_guard._valor_efectivo(root16, man16) if k.startswith("ApplicationEvent") and a != e]
+        ui_guard._aplicar_xcu(root16, man16)
+        drifts_post16 = [k for (k, a, e) in ui_guard._valor_efectivo(root16, man16) if k.startswith("ApplicationEvent") and a != e]
+
+        ok_ph16 = (
+            hallado16 == cred_dl16
+            and mig16 is not None and v_old16 is None
+            and v_new16 is not None and v_new16["doc_id"] == "doc_mig_1" and v_new16["local_path"] == ruta_fin16
+            and p_min16 == (30, 0, None) and p_pal16 == (0, 1200, None) and p_err16[2] is not None
+            and tl_0 == "0 min" and tl_c == "< 1 min" and tl_m == "~3 min"
+            and len(drifts_pre16) == 4 and len(drifts_post16) == 0
+        )
+        res(ok_ph16, "PH16",
+            "Migracion vinculo Sin titulo->ODT, auto-deteccion OAuth en Descargas, parser Sprint/lectura y ui_guard ApplicationEvents",
+            "dl=%s mig=%s sp=%s/%s tl=%s ev=%d->%d" % (
+                bool(hallado16), bool(v_new16), p_min16[:2], p_pal16[:2], tl_m, len(drifts_pre16), len(drifts_post16)))
+
+    # ---------------- PH17: progreso del dia (+N hoy) exacto, persistente y sin negativos ----------------
+    with tempfile.TemporaryDirectory(prefix="ph17-") as td17:
+        f17 = getattr(hp, "actualizar_progreso_hoy", None)
+        try:
+            e0, p0 = f17(None, 500, "2026-12-16", rebasar=True)
+            e1, p1 = f17(e0, 620, "2026-12-16")
+            e2, p2 = f17(e1, 590, "2026-12-16")
+            e3, p3 = f17(e2, 10, "2026-12-16")
+            e4, p4 = f17(e3, 2000, "2026-12-16", rebasar=True)
+            e5, p5 = f17(e4, 2005, "2026-12-16")
+            e6, p6 = f17(e5, 2005, "2026-12-17", palabras_hist=0)
+            e7, p7 = f17(None, 1000, "2026-12-17", palabras_hist=300)
+            ok_ph17 = (
+                (p0, p1, p2, p3, p4, p5) == (0, 120, 90, 0, 0, 5)
+                and p6 == 0 and e6["fecha"] == "2026-12-17"
+                and p7 == 300 and e7["ultimo_total"] == 1000
+            )
+        except Exception as e17:
+            ok_ph17 = False
+            e6 = repr(e17)[:160]
+            p7 = None
+        res(ok_ph17, "PH17",
+            "Progreso del dia: abrir no suma, delta neto, sin negativos, persiste al reabrir y se reinicia al cambiar la fecha",
+            "e6=%r p7=%r" % (e6, p7))
+
+    # ---------------- PH18: la primera edicion de un dia nuevo conserva el delta vivo ----------------
+    f18 = getattr(hp, "actualizar_progreso_hoy", None)
+    try:
+        ayer18 = {"fecha": "2026-12-16", "palabras": 64, "ultimo_total": 1000}
+        e18a, p18a = f18(ayer18, 1005, "2026-12-17", rebasar=False, palabras_hist=0)
+        e18b, p18b = f18(ayer18, 2000, "2026-12-17", rebasar=False, palabras_hist=0)
+        e18c, p18c = f18(ayer18, 1000, "2026-12-17", rebasar=True, palabras_hist=12)
+        hoy18 = {"fecha": "2026-12-17", "palabras": 35, "ultimo_total": 1000}
+        e18d, p18d = f18(hoy18, 1100, "2026-12-17", rebasar=True, palabras_hist=0)
+        e18e, p18e = f18(None, 1000, "2026-12-17", rebasar=True, palabras_hist=25)
+        ok_ph18 = (
+            (p18a, p18b, p18c, p18d, p18e) == (5, 1000, 12, 35, 25)
+            and e18a["ultimo_total"] == 1005
+            and e18b["palabras"] == 1000
+            and e18c["ultimo_total"] == 1000
+        )
+    except Exception as e18:
+        ok_ph18 = False
+        e18a = repr(e18)[:160]
+        p18a = None
+    res(ok_ph18, "PH18",
+        "Cambio de fecha en listener vivo suma la primera edicion/paste, pero listener nuevo solo baselinea texto previo",
+        "delta=%r paste=%r fresh_hist=%r same_day_restart=%r missing_state_hist=%r" % (
+            p18a, p18b if "p18b" in locals() else None,
+            p18c if "p18c" in locals() else None,
+            p18d if "p18d" in locals() else None,
+            p18e if "p18e" in locals() else None))
+
+    # ---------------- PH19: IDs rescatados round-trip + agrupación/filtro del catálogo ----------------
+    try:
+        temas19 = et.listar_temas()
+        mal19 = []
+        for item19 in temas19:
+            resuelto19 = et.resolver_tema(item19["id"])
+            pal19 = resuelto19.get("palette") or {}
+            if resuelto19.get("scheme_name") != item19["scheme_name"]:
+                mal19.append((item19["id"], "scheme", resuelto19.get("scheme_name"), item19["scheme_name"]))
+            if pal19.get("DocColor") != item19["swatch_doc"]:
+                mal19.append((item19["id"], "doc", pal19.get("DocColor"), item19["swatch_doc"]))
+            if item19["origen"] == "rescued" and resuelto19.get("_origen") != "rescued":
+                mal19.append((item19["id"], "origin", resuelto19.get("_origen")))
+        agrupado19 = et.agrupar_filtrar_temas(temas19, "dark")
+        ids_agrupados19 = [x["id"] for xs in agrupado19.values() for x in xs]
+        grupos19_ok = (
+            [x["id"] for x in agrupado19.get("Incluidos", [])] == ["dark_castle"]
+            and agrupado19.get("Mis presets") == []
+            and [x["id"] for x in agrupado19.get("Rescatados", [])] == ["rescatado:Dark Castle"]
+            and "rescatado:AQUARIUS" not in ids_agrupados19
+        )
+        ok_ph19 = not mal19 and grupos19_ok
+    except Exception as e19:
+        ok_ph19 = False
+        mal19 = repr(e19)[:180]
+    res(ok_ph19, "PH19",
+        "Catálogo de temas: todo ID listado (incluido rescatado:<nombre>) resuelve a su esquema real y se agrupa/filtra sin acentos",
+        mal19)
+
+    # ---------------- PH20: apariencia/iconos efectivos independientes del tema ----------------
+    try:
+        tema_claro20 = et.resolver_tema("word_claro")
+        estado20 = ui_guard.estado_workspace_defecto()
+        estado20["theme"] = "word_claro"
+        estado20["application_appearance_override"] = 2
+        estado20["symbol_style_override"] = "sifr_dark_svg"
+        man20 = ui_guard.construir_manifiesto_efectivo(ui_guard.cargar_manifest(), estado20)
+        hojas20 = {(x["path"], x["name"]): x["value"] for x in man20.get("xcu_leaf") or []}
+        hijos20 = {x["node"]: x["value"] for x in (man20.get("xcu_scheme") or {}).get("hijos") or []}
+        doc_claro20 = str(int(str(tema_claro20["palette"]["DocColor"]).lstrip("#"), 16))
+        ap20 = et.apariencia_efectiva(estado20, tema_claro20)
+        ic20 = et.icono_efectivo(estado20, tema_claro20)
+        estado20b = dict(estado20, application_appearance_override=None, symbol_style_override=None)
+        man20b = ui_guard.construir_manifiesto_efectivo(ui_guard.cargar_manifest(), estado20b)
+        hojas20b = {(x["path"], x["name"]): x["value"] for x in man20b.get("xcu_leaf") or []}
+        ok_ph20 = (
+            ap20 == 2 and ic20 == "sifr_dark_svg"
+            and hojas20.get(("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance")) == "2"
+            and hojas20.get(("/org.openoffice.Office.Common/Misc", "SymbolStyle")) == "sifr_dark_svg"
+            and hojas20.get(("/org.openoffice.Office.UI/ColorScheme", "CurrentColorScheme")) == "Aquarius Word Claro"
+            and hijos20.get("DocColor") == doc_claro20
+            and et.apariencia_efectiva(estado20b, tema_claro20) == 1
+            and et.icono_efectivo(estado20b, tema_claro20) == "colibre_svg"
+            and hojas20b.get(("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance")) == "1"
+            and hojas20b.get(("/org.openoffice.Office.Common/Misc", "SymbolStyle")) == "colibre_svg"
+        )
+        det20 = (ap20, ic20, hojas20.get(("/org.openoffice.Office.Common/Appearance", "ApplicationAppearance")),
+                 hojas20.get(("/org.openoffice.Office.Common/Misc", "SymbolStyle")), hijos20.get("DocColor"), doc_claro20)
+    except Exception as e20:
+        ok_ph20 = False
+        det20 = repr(e20)[:180]
+    res(ok_ph20, "PH20",
+        "Overrides de apariencia/iconos: se aplican sin tocar DocColor del tema; sin override vuelve la recomendación del tema",
+        det20)
+
+    # ---------------- PH21: Google Docs operaciones únicas + respuesta final correlacionada ----------------
+    try:
+        tr21 = gd.RastreadorOperaciones()
+        op21 = tr21.iniciar("sincronizar")
+        duplicada21 = tr21.iniciar("crear")
+        ack21 = {"op_id": op21, "accion": "gdocs_sincronizar_ahora", "ok": True,
+                 "mensaje": "Sincronizando con Google Docs…", "pendiente": True}
+        final21 = {"op_id": op21, "accion": "gdocs_sincronizar_ahora", "ok": True,
+                   "mensaje": "☁ Sincronizado con Google Docs (Capitulo 1)."}
+        ajena21 = {"op_id": "otra-op", "ok": True, "mensaje": "☁ Sincronizado"}
+        marc21 = motor._marcar_respuesta_cmd(
+            {"accion": "gdocs_sincronizar_ahora", "op_id": op21, "nonce": "999"},
+            {"ok": True, "mensaje": "Sincronizando con Google Docs…"})
+        with tempfile.TemporaryDirectory(prefix="ph21-") as td21:
+            ruta21 = os.path.join(td21, "aquarius-resp.json")
+            with open(ruta21, "w", encoding="utf-8") as f:
+                json.dump(final21, f)
+            leida21 = gd.leer_respuesta_si_final(ruta21, op21)
+            stale21 = gd.leer_respuesta_si_final(ruta21, "otra-op")
+            with open(ruta21, "w", encoding="utf-8") as f:
+                f.write("{roto")
+            corrupta21 = gd.leer_respuesta_si_final(ruta21, op21)
+        term_falsa21 = tr21.terminar((op21 or 0) + 999)
+        term_ok21 = tr21.terminar(op21)
+        op22_21 = tr21.iniciar("crear")
+        ok_ph21 = (
+            op21 is not None and duplicada21 is None
+            and not gd.es_respuesta_final(ack21, op21)
+            and gd.es_respuesta_final(final21, op21)
+            and not gd.es_respuesta_final(ajena21, op21)
+            and gd.es_respuesta_final({"op_id": op21, "ok": False, "mensaje": "☁ Error: sin permiso"}, op21)
+            and marc21.get("op_id") == op21 and marc21.get("pendiente") is True
+            and leida21 == final21 and stale21 is None and corrupta21 is None
+            and term_falsa21 is False and term_ok21 is True and op22_21 is not None
+        )
+        det21 = (op21, duplicada21, leida21, stale21, corrupta21, marc21)
+    except Exception as e21:
+        ok_ph21 = False
+        det21 = repr(e21)[:180]
+    res(ok_ph21, "PH21",
+        "Google Docs UI: una sola operación activa y solo la respuesta final con op_id correcto la cierra",
+        det21)
+
+    # ---------------- PH22: invalid_grant → «reconectar» sin bucle de HTTP 400 (F0.2) ----------------
+    try:
+        with tempfile.TemporaryDirectory(prefix="ph22-") as tmp22:
+            gd.guardar_client_config(json.dumps({"installed": {
+                "client_id": "123-abc.apps.googleusercontent.com", "client_secret": "sec_x",
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token"}}), base_dir=tmp22)
+            gd.guardar_token({"access_token": "viejo", "refresh_token": "ref_revocado",
+                              "expires_at": 0, "email": "x@example.com"}, base_dir=tmp22)
+            llamadas22 = []
+
+            def _mock22(method, url, headers=None, body=None, timeout=25):
+                llamadas22.append((method, url))
+                if "oauth2.googleapis.com/token" in url:
+                    return (400, {}, b'{"error":"invalid_grant","error_description":"Token has been expired or revoked."}')
+                return (200, {}, b"{}")
+
+            local22 = os.path.join(tmp22, "Cap.odt")
+            gd.guardar_vinculo(local22, {"local_path": local22, "doc_id": "gdoc_22", "doc_title": "Cap",
+                                         "auto_sync": True, "last_remote_mtime": "t0",
+                                         "last_local_sha256": "s0", "last_status": "sincronizado"}, base_dir=tmp22)
+            r1_22 = gd.sincronizar_documento_datos(local22, "Cap", b"D", local_content_sha256="s1",
+                                                   base_dir=tmp22, _http_fn=_mock22)
+            n1_22 = len(llamadas22)
+            r2_22 = gd.sincronizar_documento_datos(local22, "Cap", b"D", local_content_sha256="s1",
+                                                   base_dir=tmp22, _http_fn=_mock22)
+            n2_22 = len(llamadas22)
+            try:
+                gd.asegurar_token_valido(base_dir=tmp22, _http_fn=_mock22)
+                lanza22 = False
+            except gd.ReconexionRequerida:
+                lanza22 = True
+            n3_22 = len(llamadas22)
+            hud22 = gd.resumen_estado_para_hud(local22, base_dir=tmp22)
+            flag22 = gd.requiere_reconexion(base_dir=tmp22)
+            gd.guardar_token({"access_token": "nuevo", "refresh_token": "ref_2",
+                              "expires_at": 9e12, "email": "x@example.com"}, base_dir=tmp22)
+            flag_tras22 = gd.requiere_reconexion(base_dir=tmp22)
+            ok_ph22 = (
+                r1_22.get("estado") == "reconectar" and r1_22.get("ok") is False
+                and n1_22 == 1 and n2_22 == n1_22 and n3_22 == n1_22
+                and r2_22.get("estado") == "reconectar" and lanza22
+                and hud22.get("estado") == "reconectar" and flag22 is True and flag_tras22 is False
+                and "Reconectar" in str(r1_22.get("mensaje", ""))
+                and ov.formatear_chip_gdocs({"conectado": True, "estado": "reconectar"})[1] == "warn"
+            )
+            det22 = (r1_22.get("estado"), r2_22.get("estado"), n1_22, n2_22, n3_22, lanza22,
+                     hud22.get("estado"), flag22, flag_tras22)
+    except Exception as e22:
+        ok_ph22 = False
+        det22 = repr(e22)[:180]
+    res(ok_ph22, "PH22",
+        "Token revocado/caducado (invalid_grant): estado «reconectar», 1 sola llamada HTTP y luego ninguna; "
+        "reconectar limpia la marca", det22)
+
+    # ---------------- PH23: alcance mínimo drive.file y «Abrir por enlace» (F0.3) ----------------
+    try:
+        url23 = gd.construir_url_autorizacion("cid", "http://127.0.0.1:1/cb", "st", "chal")
+        ids23 = {
+            "https://docs.google.com/document/d/1AbC_d-9xyz/edit?usp=sharing": "1AbC_d-9xyz",
+            "https://docs.google.com/document/u/0/d/1AbC_d-9xyz/edit": "1AbC_d-9xyz",
+            "  1AbC_d-9xyzLONGIDxxxxxxxxxxxx  ": "1AbC_d-9xyzLONGIDxxxxxxxxxxxx",
+            "https://example.com/otra/cosa": "",
+            "hola mundo": "",
+            "": "",
+        }
+        mal23 = {k: gd.extraer_id_google_doc(k) for k, v in ids23.items() if gd.extraer_id_google_doc(k) != v}
+        ok_ph23 = (
+            "https://www.googleapis.com/auth/drive.file" in gd.SCOPES_DEFECTO
+            and "https://www.googleapis.com/auth/drive" not in gd.SCOPES_DEFECTO
+            and not any("auth/documents" in s for s in gd.SCOPES_DEFECTO)
+            and "drive.file" in url23
+            and not mal23
+            and not hasattr(gd.GoogleDocsSyncUI, "_cargar_lista_docs")
+            and hasattr(gd.GoogleDocsSyncUI, "_abrir_por_enlace")
+            and "permiso limitado" in gd.mensaje_error_amigable(RuntimeError("HTTP 404: File not found: x"))
+        )
+        det23 = (gd.SCOPES_DEFECTO, mal23)
+    except Exception as e23:
+        ok_ph23 = False
+        det23 = repr(e23)[:180]
+    res(ok_ph23, "PH23",
+        "Permisos mínimos: solo drive.file (sin drive ni documents), gestor sin lista y «Abrir por enlace» con ID extraído",
+        det23)
+
+    # ---------------- PH24: bajada destructiva en segundo plano queda «pendiente» (F0.5) ----------------
+    try:
+        cl24 = [
+            (("C:\\Libros\\Cap 1.odt", "poller"), "pendiente"),
+            (("C:\\Libros\\Cap 1.odt", "autosave"), "pendiente"),
+            (("C:\\Libros\\Cap 1.odt", "manual"), "confirmar"),
+            (("C:\\Libros\\Cap 1.docx", "poller"), "pendiente"),
+            (("C:\\Libros\\Cap 1.docx", "manual"), "confirmar"),
+            (("untitled:sin título 1", "poller"), "aplicar"),
+            (("untitled:sin título 1", "manual"), "aplicar"),
+        ]
+        mal24 = [(a, gd.clasificar_bajada(*a)) for a, esp in cl24 if gd.clasificar_bajada(*a) != esp]
+        with tempfile.TemporaryDirectory(prefix="ph24-") as tmp24:
+            gd.guardar_client_config(json.dumps({"installed": {
+                "client_id": "c", "client_secret": "s",
+                "auth_uri": "https://accounts.google.com/o/oauth2/auth",
+                "token_uri": "https://oauth2.googleapis.com/token"}}), base_dir=tmp24)
+            gd.guardar_token({"access_token": "ok", "refresh_token": "r", "expires_at": 9e12}, base_dir=tmp24)
+            llam24 = []
+
+            def _mock24(method, url, headers=None, body=None, timeout=25):
+                llam24.append(url)
+                if "/export" in url:
+                    return (200, {}, b"DOCX_REMOTO")
+                return (200, {}, json.dumps({"id": "g24", "name": "Cap", "modifiedTime": "t1",
+                                             "webViewLink": "u", "trashed": False}).encode("utf-8"))
+
+            loc24 = os.path.join(tmp24, "Cap.odt")
+            gd.guardar_vinculo(loc24, {"local_path": loc24, "doc_id": "g24", "doc_title": "Cap", "auto_sync": True,
+                                       "last_remote_mtime": "t0", "last_local_sha256": "s0",
+                                       "last_status": "sincronizado"}, base_dir=tmp24)
+            rp24 = gd.sincronizar_documento_datos(loc24, "Cap", b"D", local_content_sha256="s0",
+                                                  bajada_permitida=False, base_dir=tmp24, _http_fn=_mock24)
+            vin24 = gd.obtener_vinculo(loc24, base_dir=tmp24)
+            exporto24 = any("/export" in u for u in llam24)
+            ra24 = gd.sincronizar_documento_datos(loc24, "Cap", b"D", local_content_sha256="s0",
+                                                  base_dir=tmp24, _http_fn=_mock24)
+            pend_hud24 = gd.resumen_estado_para_hud(loc24, base_dir=tmp24)
+            gd.marcar_bajada_pendiente(loc24, base_dir=tmp24)
+            vin_m24 = gd.obtener_vinculo(loc24, base_dir=tmp24)
+        ok_ph24 = (
+            not mal24
+            and rp24.get("estado") == "pendiente" and rp24.get("ok") is True and "remote_bytes" not in rp24
+            and not exporto24 and vin24.get("last_status") == "pendiente" and vin24.get("last_remote_mtime") == "t0"
+            and ra24.get("estado") == "pull" and ra24.get("remote_bytes") == b"DOCX_REMOTO"
+            and vin_m24.get("last_status") == "pendiente" and vin_m24.get("last_remote_mtime") == "t0"
+            and pend_hud24.get("estado") == "pendiente"
+            and ov.formatear_chip_gdocs({"conectado": True, "vinculado": True, "estado": "pendiente"}) == ("☁ ↓", "warn")
+        )
+        det24 = (mal24, rp24.get("estado"), exporto24, (vin24 or {}).get("last_status"), ra24.get("estado"))
+    except Exception as e24:
+        ok_ph24 = False
+        det24 = repr(e24)[:180]
+    res(ok_ph24, "PH24",
+        "Bajada que sobrescribe .odt/.docx: en segundo plano queda «pendiente» sin descargar; manual pide confirmación",
+        det24)
 
     print("Resumen powerhouse: %d FAIL" % fallos)
     return fallos

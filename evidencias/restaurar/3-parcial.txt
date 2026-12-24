@@ -1,6 +1,8 @@
-Copia del perfil actual: D:\temp\lo-pruebas\respaldos-prueba\perfil-20261208-131333-antes-de-restaurar
+Copia del perfil actual: D:\temp\lo-pruebas\respaldos-prueba\perfil-20261216-224700-antes-de-restaurar
 1/5 Biblioteca Escritura: menú, atajos y barra...
-desinstalado: 11 atajos, 1 menu(s), barra si estaba, motor_py=True y biblioteca Escritura
+desinstalado: 14 atajos, 1 menu(s), barra si estaba, motor_py=True y biblioteca Escritura
+estados de ventana de fabrica repuestos (6 propiedades): barra Formato y panel lateral visibles (si el lateral no aparece al abrir, activalo una vez en Ver > Barra lateral)
+aviso: el acceso directo «Escritura Dark Castle» ejecuta reparar-ui y volveria a podar la interfaz; despues de desinstalar abre LibreOffice con su icono normal
 nota: se conserva D:\Claude\libreoffice-dark-castle\datos (registro-sprints.csv, respaldos-notas, exportaciones) y tus plantillas; borralo a mano si ya no lo quieres
 2/5 Ajustes de la Fase 1...
 IGUAL     Enabled                              = True
@@ -17,6 +19,9 @@ CAMBIO    ViewPDFAfterExport                   True -> False
 CAMBIO    TextBoundaries                       False -> True
 CAMBIO    ShowOutlineContentVisibilityButton   True -> False
 CAMBIO    SmoothScroll                         True -> False
+CAMBIO    ShowRulers                           False -> True
+CAMBIO    HorizontalRuler                      False -> True
+IGUAL     VerticalRuler                        = False
 CAMBIO    CharBackgroundToHighlighting         True -> False
 IGUAL     ReplaceDoubleQuote                   = True
 CAMBIO    DoubleQuoteAtStart                   171 -> None

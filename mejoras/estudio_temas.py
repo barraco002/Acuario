@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Estudio de Temas y Tipografía para LibreOffice-Aquarius Powerhouse (v2).
+"""Estudio de Temas y Tipografía para LibreOffice-Acuario (v2).
 
 Módulo dual:
 1. API pura (solo stdlib) para:
@@ -18,6 +18,7 @@ import json
 import os
 import re
 import sys
+import unicodedata
 import xml.etree.ElementTree as ET
 
 AQUI = os.path.dirname(os.path.abspath(__file__))
@@ -258,7 +259,7 @@ def construir_paleta_completa(
         "ButtonColor": btn_bg,
         "ButtonTextColor": chrome_fg,
         "AccentColor": accent_hex,
-        "DisabledColor": base_bg,
+        "DisabledColor": disabled_fg,
         "DisabledTextColor": disabled_fg,
         "ShadowColor": shadow_hex,
         "SeparatorColor": sep_col,
@@ -282,34 +283,52 @@ def construir_paleta_completa(
     }
     pal.update(AUTORES_DEFECTO)
 
-    # Colores del HUD Aquarius (siempre nítidos y legibles sobre Windows 10)
+    # Colores del HUD Acuario (siempre nítidos y legibles sobre Windows 10)
     if oscuro:
         ov_bg = mezclar_hex(chrome_bg, "#FFFFFF", 0.04)
+        ov_sup = mezclar_hex(ov_bg, "#FFFFFF", 0.06)
         ov_borde = mezclar_hex(chrome_bg, "#FFFFFF", 0.22)
         ov_texto = "#9FE3D6" if app_bg == "#0D141B" else "#F3F4F6"
         ov_fila = chrome_fg
         ov_hover = mezclar_hex(ov_bg, accent_hex, 0.30)
+        ov_accent_soft = mezclar_hex(ov_bg, accent_hex, 0.24)
+        ov_ok = "#34D399"
+        ov_ok_soft = "#17342C"
+        ov_warn = "#FBBF24"
+        ov_warn_soft = "#3A2C16"
         ov_sprint = mezclar_hex(chrome_fg, ov_bg, 0.32)
         ov_prog_bg = mezclar_hex(ov_bg, "#FFFFFF", 0.12)
         ov_prog_fg = accent_hex if contraste_wcag(accent_hex, ov_bg) >= 3.0 else "#60A5FA"
     else:
         ov_bg = "#FFFFFF"
+        ov_sup = "#F3F5F8"
         ov_borde = border_hex if contraste_wcag(border_hex, "#FFFFFF") >= 1.4 else "#B8C0CC"
         ov_texto = accent_hex if contraste_wcag(accent_hex, "#FFFFFF") >= 4.5 else "#185ABD"
         ov_fila = "#1F2328"
         ov_hover = mezclar_hex("#FFFFFF", accent_hex, 0.12)
+        ov_accent_soft = mezclar_hex("#FFFFFF", accent_hex, 0.16)
+        ov_ok = "#047857"
+        ov_ok_soft = "#DDF4EA"
+        ov_warn = "#B45309"
+        ov_warn_soft = "#FEF3C7"
         ov_sprint = "#57606A"
         ov_prog_bg = "#E5E7EB"
         ov_prog_fg = accent_hex
 
     overlay = {
         "fondo": ov_bg,
+        "superficie": ov_sup,
         "borde": ov_borde,
         "texto": ov_texto,
         "fila": ov_fila,
         "muted": ov_sprint,
         "hover": ov_hover,
         "accent": accent_hex,
+        "accent_soft": ov_accent_soft,
+        "ok": ov_ok,
+        "ok_soft": ov_ok_soft,
+        "warn": ov_warn,
+        "warn_soft": ov_warn_soft,
         "sprint": ov_sprint,
         "progress_bg": ov_prog_bg,
         "progress_fg": ov_prog_fg,
@@ -492,6 +511,55 @@ def _clave_normalizada(nombre):
     return re.sub(r"[^a-z0-9_]+", "_", str(nombre or "").strip().lower()).strip("_")
 
 
+def _normalizar_busqueda(valor):
+    txt = unicodedata.normalize("NFKD", str(valor or ""))
+    return txt.encode("ascii", "ignore").decode("ascii").lower()
+
+
+def apariencia_efectiva(estado_workspace, tema_obj):
+    """Apariencia del cromo: override explícito del workspace o recomendación del tema."""
+    override = (estado_workspace or {}).get("application_appearance_override")
+    try:
+        override = int(override) if override is not None else None
+    except Exception:
+        override = None
+    if override in (1, 2):
+        return override
+    try:
+        app = int((tema_obj or {}).get("application_appearance", 2))
+    except Exception:
+        app = 2
+    return app if app in (1, 2) else 2
+
+
+def icono_efectivo(estado_workspace, tema_obj):
+    """Pack de iconos: override explícito del workspace o recomendación del tema."""
+    validos = {codigo for codigo, _etiqueta in ICONOS_DISPONIBLES}
+    override = str((estado_workspace or {}).get("symbol_style_override") or "").strip()
+    if override in validos:
+        return override
+    recomendado = str((tema_obj or {}).get("symbol_style") or "").strip()
+    if recomendado in validos:
+        return recomendado
+    return "colibre_dark_svg" if apariencia_efectiva(estado_workspace, tema_obj) == 2 else "colibre_svg"
+
+
+def agrupar_filtrar_temas(temas, consulta=""):
+    """Agrupa el catálogo por origen y filtra por texto sin distinción de acentos."""
+    grupos = {"Incluidos": [], "Mis presets": [], "Rescatados": []}
+    por_origen = {"base": "Incluidos", "custom": "Mis presets", "rescued": "Rescatados"}
+    q = _normalizar_busqueda(consulta).strip()
+    for item in temas or []:
+        grupo = por_origen.get(item.get("origen"), "Incluidos")
+        if q:
+            texto = _normalizar_busqueda(" ".join(str(item.get(k, "")) for k in
+                                                  ("label", "id", "raw_id", "scheme_name")))
+            if q not in texto:
+                continue
+        grupos[grupo].append(item)
+    return grupos
+
+
 def resolver_tema(tema_id, ruta=None):
     """Resuelve un tema por ID o scheme_name buscando en palettes, custom_presets,
     rescued_schemes y finalmente el root AQUARIUS / dark_castle."""
@@ -501,10 +569,22 @@ def resolver_tema(tema_id, ruta=None):
     custom = data.get("custom_presets") or {}
     rescued = data.get("rescued_schemes") or {}
 
+    # listar_temas() expone los rescatados como "rescatado:<nombre>"; ese prefijo
+    # debe forzar el bloque rescatado, incluso si otro bloque usa un nombre parecido.
+    if tid.startswith("rescatado:"):
+        crudo = tid[len("rescatado:"):].strip()
+        tnorm_resc = _clave_normalizada(crudo)
+        for k, v in rescued.items():
+            if k == crudo or _clave_normalizada(k) == tnorm_resc or _clave_normalizada(v.get("scheme_name")) == tnorm_resc:
+                res = dict(v)
+                res["id"] = tid
+                res["_origen"] = "rescued"
+                return res
+
     for fuente, origen in ((custom, "custom"), (palettes, "base"), (rescued, "rescued")):
         if tid in fuente:
             res = dict(fuente[tid])
-            res.setdefault("id", tid)
+            res["id"] = f"rescatado:{tid}" if origen == "rescued" else tid
             res["_origen"] = origen
             return res
 
@@ -514,7 +594,7 @@ def resolver_tema(tema_id, ruta=None):
         for k, v in fuente.items():
             if _clave_normalizada(k) == tnorm or _clave_normalizada(v.get("scheme_name")) == tnorm:
                 res = dict(v)
-                res.setdefault("id", k)
+                res["id"] = f"rescatado:{k}" if origen == "rescued" else k
                 res["_origen"] = origen
                 return res
 
@@ -533,7 +613,7 @@ def resolver_tema(tema_id, ruta=None):
     # Fallback final al root v1
     return {
         "id": "aquarius",
-        "label": "Aquarius",
+        "label": "Acuario",
         "scheme_name": data.get("scheme_name", "AQUARIUS"),
         "application_appearance": 2,
         "libreoffice_theme": 1,
@@ -648,8 +728,8 @@ class EstudioVisualApp:
         self.var_font_fg = tk.StringVar(value=pal.get("FontColor", "#1E1F22"))
         self.var_border = tk.StringVar(value=pal.get("DocBoundaries", "#3B3F46"))
         self.var_accent = tk.StringVar(value=pal.get("AccentColor", "#2B6CB0"))
-        self.var_oscuro = tk.BooleanVar(value=int(tema_obj.get("application_appearance", 2)) == 2)
-        self.var_iconos = tk.StringVar(value=tema_obj.get("symbol_style", "colibre_dark_svg"))
+        self.var_oscuro = tk.BooleanVar(value=apariencia_efectiva(self.ws_estado, tema_obj) == 2)
+        self.var_iconos = tk.StringVar(value=icono_efectivo(self.ws_estado, tema_obj))
         self.var_workspace = tk.StringVar(value=self.ws_estado.get("workspace", "word"))
         self.var_reglas = tk.BooleanVar(value=bool(self.ws_estado.get("show_rulers", False)))
         self.var_status = tk.BooleanVar(value=bool(self.ws_estado.get("show_statusbar", True)))
@@ -658,23 +738,54 @@ class EstudioVisualApp:
         self.var_dialogos = tk.StringVar(value=self.ws_estado.get("dialogue_style", "raya"))
         self.var_page_preset = tk.StringVar(value=self.ws_estado.get("page_preset", "word_a4"))
         self.var_scheme_name = tk.StringVar(value=tema_obj.get("scheme_name", "AQUARIUS"))
+        self._apar_manual = False
+        self._icono_manual = False
 
         self._construir_ui()
         self._redibujar_preview()
 
     def _construir_ui(self):
         tk = self.tk
-        BG = "#16191D"
+        BG = "#15181D"
         PANEL = "#1E2228"
-        BORDE = "#313742"
-        FG = "#E6E9EF"
-        MUTED = "#9AA4B2"
-        ACENTO = "#2563EB"
+        BORDE = "#353C49"
+        FG = "#EEF1F6"
+        MUTED = "#9AA4B4"
+        ACENTO = "#3B82F6"
 
-        self.root.title("Aquarius Powerhouse — Estudio Visual y Página")
+        self.root.title("Acuario — Estudio Visual y Página")
         self.root.configure(bg=BG)
-        self.root.geometry("920x620")
-        self.root.minsize(840, 560)
+        self.root.geometry("960x700")
+        self.root.minsize(880, 620)
+
+        try:
+            st = self.ttk.Style(self.root)
+            st.theme_use("clam")
+            st.configure(
+                "TCombobox",
+                fieldbackground="#121519",
+                background="#262C36",
+                foreground=FG,
+                arrowcolor=MUTED,
+                bordercolor=BORDE,
+                lightcolor=BORDE,
+                darkcolor=BORDE,
+                selectbackground=ACENTO,
+                selectforeground="#FFFFFF",
+                padding=4,
+            )
+            st.map(
+                "TCombobox",
+                fieldbackground=[("readonly", "#121519")],
+                foreground=[("readonly", FG)],
+                background=[("active", "#303846"), ("readonly", "#262C36")],
+            )
+            self.root.option_add("*TCombobox*Listbox*Background", PANEL)
+            self.root.option_add("*TCombobox*Listbox*Foreground", FG)
+            self.root.option_add("*TCombobox*Listbox*selectBackground", ACENTO)
+            self.root.option_add("*TCombobox*Listbox*selectForeground", "#FFFFFF")
+        except Exception:
+            pass
 
         # Marco exterior 1px nítido Win10
         marco = tk.Frame(self.root, bg=BG, highlightbackground=BORDE, highlightthickness=1)
@@ -699,8 +810,29 @@ class EstudioVisualApp:
         tk.Label(col_izq, text="PALETAS Y RESCATE", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 8, "bold"), anchor="w", padx=12, pady=8).pack(fill="x")
 
-        self.lista_paletas_frame = tk.Frame(col_izq, bg=PANEL)
-        self.lista_paletas_frame.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        f_busca_temas = tk.Frame(col_izq, bg=PANEL)
+        f_busca_temas.pack(fill="x", padx=6, pady=(0, 4))
+        tk.Label(f_busca_temas, text="Buscar:", bg=PANEL, fg=FG, font=("Segoe UI", 9)).pack(side="left")
+        self.var_filtro_temas = tk.StringVar()
+        ent_busca_temas = tk.Entry(f_busca_temas, textvariable=self.var_filtro_temas, bg="#121519", fg=FG,
+                                   insertbackground=FG, relief="flat", highlightbackground=BORDE,
+                                   highlightthickness=1, font=("Segoe UI", 9))
+        ent_busca_temas.pack(side="left", fill="x", expand=True, padx=(6, 0), ipady=2)
+        ent_busca_temas.bind("<KeyRelease>", lambda _e: self._poblar_lista_paletas())
+
+        lista_wrap = tk.Frame(col_izq, bg=PANEL)
+        lista_wrap.pack(fill="both", expand=True, padx=6, pady=(0, 6))
+        self.lista_canvas = tk.Canvas(lista_wrap, bg=PANEL, highlightthickness=0, bd=0)
+        self.lista_barra = tk.Scrollbar(lista_wrap, orient="vertical", command=self.lista_canvas.yview,
+                                        troughcolor=PANEL, bg="#262C36", activebackground="#303846",
+                                        highlightbackground=BORDE)
+        self.lista_paletas_frame = tk.Frame(self.lista_canvas, bg=PANEL)
+        self._lista_window = self.lista_canvas.create_window((0, 0), window=self.lista_paletas_frame, anchor="nw")
+        self.lista_canvas.configure(yscrollcommand=self.lista_barra.set)
+        self.lista_barra.pack(side="right", fill="y")
+        self.lista_canvas.pack(side="left", fill="both", expand=True)
+        self.lista_canvas.bind("<Configure>", self._al_redimensionar_lista_temas)
+        self.lista_paletas_frame.bind("<Configure>", lambda _e: self._actualizar_scroll_lista_temas())
         self._poblar_lista_paletas()
 
         # Columna centro: Preview en vivo + selectores de color
@@ -710,9 +842,10 @@ class EstudioVisualApp:
         tk.Label(col_cen, text="VISTA PREVIA EN VIVO (ESCRITORIO / HOJA / BORDE)", bg=PANEL, fg=MUTED,
                  font=("Segoe UI", 8, "bold"), anchor="w", padx=12, pady=8).pack(fill="x")
 
-        self.canvas = tk.Canvas(col_cen, height=220, bg="#111316", highlightthickness=1,
+        self.canvas = tk.Canvas(col_cen, height=230, bg="#111316", highlightthickness=1,
                                 highlightbackground=BORDE, bd=0)
         self.canvas.pack(fill="x", padx=12, pady=(0, 10))
+        self.canvas.bind("<Configure>", lambda _e: self._redibujar_preview())
 
         grid_col = tk.Frame(col_cen, bg=PANEL)
         grid_col.pack(fill="x", padx=12, pady=4)
@@ -748,10 +881,14 @@ class EstudioVisualApp:
         cb_ic = self.ttk.Combobox(fila_ic, textvariable=self.var_iconos,
                                   values=[c[0] for c in ICONOS_DISPONIBLES], state="readonly", width=22)
         cb_ic.pack(side="left", padx=(4, 10))
+        cb_ic.bind("<<ComboboxSelected>>", lambda _e: setattr(self, "_icono_manual", True))
         tk.Checkbutton(col_cen, text="Cromo oscuro en menús/Ribbon (ApplicationAppearance=2)",
                        variable=self.var_oscuro, bg=PANEL, fg=FG, selectcolor="#121519",
                        activebackground=PANEL, activeforeground=FG, font=("Segoe UI", 9),
-                       command=self._redibujar_preview).pack(anchor="w", padx=12, pady=4)
+                       command=self._al_cambiar_apar_manual).pack(anchor="w", padx=12, pady=4)
+        tk.Button(col_cen, text="Restablecer apariencia e iconos al tema", bg="#262C36", fg=FG,
+                  relief="flat", highlightbackground=BORDE, highlightthickness=1, cursor="hand2",
+                  font=("Segoe UI", 9), command=self._restablecer_apariencia_iconos).pack(anchor="w", padx=12, pady=(0, 4))
 
         # Columna derecha: Espacio de trabajo, Página y Opciones
         col_der = tk.Frame(cuerpo, bg=PANEL, highlightbackground=BORDE, highlightthickness=1, width=265)
@@ -765,7 +902,7 @@ class EstudioVisualApp:
         for val, tit in (("word", "Word Ribbon (Estándar)"),
                          ("word_compacto", "Word Compacto"),
                          ("clasico", "Writer Clásico"),
-                         ("aquarius", "Aquarius Minimalista")):
+                         ("aquarius", "Acuario Minimalista")):
             tk.Radiobutton(col_der, text=tit, variable=self.var_workspace, value=val,
                            bg=PANEL, fg=FG, selectcolor="#121519", activebackground=PANEL,
                            activeforeground=FG, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
@@ -774,7 +911,7 @@ class EstudioVisualApp:
 
         for var, txt in ((self.var_reglas, "Mostrar reglas"),
                          (self.var_status, "Mostrar barra de estado"),
-                         (self.var_hud, "Mostrar cápsula HUD Aquarius")):
+                         (self.var_hud, "Mostrar cápsula HUD Acuario")):
             tk.Checkbutton(col_der, text=txt, variable=var, bg=PANEL, fg=FG,
                            selectcolor="#121519", activebackground=PANEL, activeforeground=FG,
                            font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=1)
@@ -802,7 +939,7 @@ class EstudioVisualApp:
 
         # Barra inferior de acciones
         pie = tk.Frame(marco, bg=PANEL, highlightbackground=BORDE, highlightthickness=1, padx=12, pady=8)
-        pie.pack(fill="x", padx=8, pady=(6, 8))
+        pie.pack(side="bottom", fill="x", padx=8, pady=(6, 8), before=cuerpo)
         self.lbl_estado = tk.Label(pie, text="Listo.", bg=PANEL, fg=MUTED, font=("Segoe UI", 9))
         self.lbl_estado.pack(side="left")
 
@@ -811,26 +948,76 @@ class EstudioVisualApp:
                   command=self._aplicar_todo).pack(side="right", padx=(6, 0))
         tk.Button(pie, text="Guardar como preset…", bg="#262C36", fg=FG, relief="flat",
                   highlightbackground=BORDE, highlightthickness=1, padx=12, pady=5, cursor="hand2",
-                  font=("Segoe UI", 9), command=self._guardar_preset).pack(side="right")
+                  font=("Segoe UI", 9), command=self._guardar_preset).pack(side="right", padx=(6, 0))
+        tk.Button(pie, text="☁ Google Docs Sync…", bg="#262C36", fg=FG, relief="flat",
+                  highlightbackground=BORDE, highlightthickness=1, padx=12, pady=5, cursor="hand2",
+                  font=("Segoe UI", 9), command=self._abrir_gdocs_sync).pack(side="right")
+
+    def _al_redimensionar_lista_temas(self, event=None):
+        try:
+            if event is not None and event.width and event.widget is self.lista_canvas:
+                self.lista_canvas.itemconfigure(self._lista_window, width=max(1, int(event.width)))
+        except Exception:
+            pass
+        self._actualizar_scroll_lista_temas()
+
+    def _actualizar_scroll_lista_temas(self):
+        try:
+            ancho = max(1, self.lista_paletas_frame.winfo_reqwidth(), self.lista_canvas.winfo_width())
+            alto = max(1, self.lista_paletas_frame.winfo_reqheight())
+            self.lista_canvas.configure(scrollregion=(0, 0, ancho, alto))
+        except Exception:
+            pass
+
+    def _al_cambiar_apar_manual(self):
+        self._apar_manual = True
+        self._redibujar_preview()
+
+    def _restablecer_apariencia_iconos(self):
+        t = resolver_tema(self.tema_actual_id, self.ruta_temas)
+        self._apar_manual = False
+        self._icono_manual = False
+        self.var_oscuro.set(apariencia_efectiva({}, t) == 2)
+        self.var_iconos.set(icono_efectivo({}, t))
+        self._redibujar_preview()
+        self.lbl_estado.configure(text="Apariencia e iconos restablecidos a la recomendación del tema.")
 
     def _poblar_lista_paletas(self):
         tk = self.tk
         for w in self.lista_paletas_frame.winfo_children():
             w.destroy()
-        for item in listar_temas(self.ruta_temas):
-            fila = tk.Frame(self.lista_paletas_frame, bg="#232830" if item["id"] == self.tema_actual_id else "#1E2228",
-                            highlightbackground="#3B82F6" if item["id"] == self.tema_actual_id else "#282D36",
-                            highlightthickness=1, cursor="hand2")
-            fila.pack(fill="x", pady=2, padx=2)
-            sw = tk.Canvas(fila, width=28, height=16, bg=item["swatch_bg"], highlightthickness=1,
-                           highlightbackground=item["swatch_border"], bd=0)
-            sw.create_rectangle(14, 2, 26, 14, fill=item["swatch_doc"], outline=item["swatch_border"])
-            sw.pack(side="left", padx=6, pady=4)
-            lbl = tk.Label(fila, text=item["label"], bg=fila["bg"], fg="#E6E9EF",
-                           font=("Segoe UI", 9), anchor="w")
-            lbl.pack(side="left", fill="x", expand=True)
-            for widget in (fila, sw, lbl):
-                widget.bind("<Button-1>", lambda _e, tid=item["id"]: self._seleccionar_tema(tid))
+        consulta = self.var_filtro_temas.get() if hasattr(self, "var_filtro_temas") else ""
+        grupos = agrupar_filtrar_temas(listar_temas(self.ruta_temas), consulta)
+        for nombre_grupo, items in grupos.items():
+            if not items:
+                continue
+            tk.Label(self.lista_paletas_frame, text=nombre_grupo.upper(), bg="#1E2228", fg="#9AA4B4",
+                     font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x", padx=6, pady=(8, 3))
+            for item in items:
+                sel = item["id"] == self.tema_actual_id
+                bg0 = "#232830" if sel else "#1E2228"
+                bg_hov = "#2A303B"
+                fila = tk.Frame(self.lista_paletas_frame, bg=bg0,
+                                highlightbackground="#3B82F6" if sel else "#282D36",
+                                highlightthickness=1, cursor="hand2")
+                fila.pack(fill="x", pady=2, padx=2)
+                sw = tk.Canvas(fila, width=28, height=16, bg=item["swatch_bg"], highlightthickness=1,
+                               highlightbackground=item["swatch_border"], bd=0)
+                sw.create_rectangle(14, 2, 26, 14, fill=item["swatch_doc"], outline=item["swatch_border"])
+                sw.pack(side="left", padx=6, pady=4)
+                lbl = tk.Label(fila, text=item["label"], bg=bg0, fg="#EEF1F6" if sel else "#D5DCE6",
+                               font=("Segoe UI", 9, "bold" if sel else "normal"), anchor="w")
+                lbl.pack(side="left", fill="x", expand=True)
+                for widget in (fila, sw, lbl):
+                    widget.bind("<Button-1>", lambda _e, tid=item["id"]: self._seleccionar_tema(tid))
+                    if not sel:
+                        widget.bind("<Enter>", lambda _e, f=fila, l=lbl: (f.configure(bg=bg_hov), l.configure(bg=bg_hov)))
+                        widget.bind("<Leave>", lambda _e, f=fila, l=lbl, b=bg0: (f.configure(bg=b), l.configure(bg=b)))
+        try:
+            self.root.update_idletasks()
+            self._actualizar_scroll_lista_temas()
+        except Exception:
+            pass
 
     def _seleccionar_tema(self, tid):
         self.tema_actual_id = tid
@@ -841,8 +1028,10 @@ class EstudioVisualApp:
         self.var_font_fg.set(pal.get("FontColor", "#1E1F22"))
         self.var_border.set(pal.get("DocBoundaries", "#3B3F46"))
         self.var_accent.set(pal.get("AccentColor", "#2B6CB0"))
-        self.var_oscuro.set(int(t.get("application_appearance", 2)) == 2)
-        self.var_iconos.set(t.get("symbol_style", "colibre_dark_svg"))
+        if not getattr(self, "_apar_manual", False):
+            self.var_oscuro.set(apariencia_efectiva(self.ws_estado, t) == 2)
+        if not getattr(self, "_icono_manual", False):
+            self.var_iconos.set(icono_efectivo(self.ws_estado, t))
         self.var_scheme_name.set(t.get("scheme_name", tid))
         self._sincronizar_preview()
         self._poblar_lista_paletas()
@@ -872,32 +1061,60 @@ class EstudioVisualApp:
         accent = normalizar_hex(self.var_accent.get(), "#2B6CB0")
         osc = bool(self.var_oscuro.get())
 
-        w = max(340, c.winfo_width() or 360)
-        h = 220
+        w = max(340, c.winfo_width() or 380)
+        h = 230
         # Escritorio
         c.create_rectangle(0, 0, w, h, fill=app_bg, outline="")
-        # Cinta simulada superior
+
+        # Cinta simulada superior con pill WCAG
         rib_bg = mezclar_hex(app_bg, "#FFFFFF", 0.06 if osc else 0.7)
         rib_fg = "#E6E9EF" if osc else "#1F2328"
         c.create_rectangle(0, 0, w, 34, fill=rib_bg, outline="")
         c.create_line(0, 34, w, 34, fill=border)
         c.create_rectangle(10, 8, 66, 26, fill=accent, outline="")
         c.create_text(38, 17, text="Inicio", fill="#FFFFFF", font=("Segoe UI", 8, "bold"))
-        c.create_text(100, 17, text="Insertar   Diseño   Revisar", fill=rib_fg, font=("Segoe UI", 8))
+        c.create_text(78, 17, anchor="w", text="Insertar   Diseño", fill=rib_fg, font=("Segoe UI", 8))
 
-        # Sombra y Hoja centrada
-        pad_x = 54
-        x1, y1, x2, y2 = pad_x, 48, w - pad_x, h - 14
-        sh = mezclar_hex(app_bg, "#000000", 0.45 if osc else 0.20)
-        c.create_rectangle(x1 + 4, y1 + 4, x2 + 4, y2 + 4, fill=sh, outline="")
+        ratio = contraste_wcag(font_fg, doc_bg)
+        if ratio >= 7.0:
+            nivel, wcag_bg, wcag_fg = "AAA", "#17342C" if osc else "#DDF4EA", "#34D399" if osc else "#047857"
+        elif ratio >= 4.5:
+            nivel, wcag_bg, wcag_fg = "AA", "#1E3250" if osc else "#E1ECFA", "#60A5FA" if osc else "#185ABD"
+        else:
+            nivel, wcag_bg, wcag_fg = "Bajo", "#3A2C16" if osc else "#FEF3C7", "#FBBF24" if osc else "#B45309"
+        pill_txt = "Tinta/Hoja %.1f:1 · %s" % (ratio, nivel)
+        c.create_rectangle(w - 144, 7, w - 8, 27, fill=wcag_bg, outline=wcag_fg)
+        c.create_text(w - 76, 17, text=pill_txt, fill=wcag_fg, font=("Segoe UI", 7, "bold"))
+
+        # Sombra sutil multi-paso y Hoja centrada
+        pad_x = 46
+        x1, y1, x2, y2 = pad_x, 46, w - pad_x, h - 22
+        sh1 = mezclar_hex(app_bg, "#000000", 0.30 if osc else 0.12)
+        sh2 = mezclar_hex(app_bg, "#000000", 0.50 if osc else 0.22)
+        c.create_rectangle(x1 + 5, y1 + 5, x2 + 5, y2 + 5, fill=sh1, outline="")
+        c.create_rectangle(x1 + 2, y1 + 3, x2 + 2, y2 + 3, fill=sh2, outline="")
         c.create_rectangle(x1, y1, x2, y2, fill=doc_bg, outline=border, width=1)
+        tit_col = accent if contraste_wcag(accent, doc_bg) >= 3.0 else font_fg
         c.create_text(x1 + 18, y1 + 22, anchor="w", text="Capítulo I — El umbral",
-                      fill=accent if contraste_wcag(accent, doc_bg) >= 3.0 else font_fg,
-                      font=("Georgia", 11, "bold"))
-        c.create_text(x1 + 18, y1 + 52, anchor="nw", width=(x2 - x1 - 36),
+                      fill=tit_col, font=("Georgia", 11, "bold"))
+        c.create_text(x1 + 18, y1 + 48, anchor="nw", width=(x2 - x1 - 36),
                       text="—La diferencia entre escritorio y hoja define el ritmo de lectura —dijo ella, "
                            "observando el borde nítido del papel.",
                       fill=font_fg, font=("Georgia", 9))
+
+        # Mini cápsula HUD flotante Acuario en la parte inferior
+        ov_bg = mezclar_hex(app_bg, "#FFFFFF", 0.08) if osc else "#FFFFFF"
+        ov_bd = mezclar_hex(app_bg, "#FFFFFF", 0.22) if osc else "#B8C0CC"
+        ov_fg = "#F3F6FA" if osc else "#1F2328"
+        ov_mut = "#9AA4B4" if osc else "#57606A"
+        cw = min(226, w - 40)
+        cx1 = (w - cw) // 2
+        cy1, cy2 = h - 32, h - 8
+        c.create_rectangle(cx1, cy1, cx1 + cw, cy2, fill=ov_bg, outline=ov_bd, width=1)
+        c.create_text(cx1 + 14, (cy1 + cy2) // 2, anchor="w", text="1.240 palabras ▾",
+                      fill=ov_fg, font=("Segoe UI", 8, "bold"))
+        c.create_text(cx1 + cw - 12, (cy1 + cy2) // 2, anchor="e", text="▸ Sprint  |  ○ Docs  |  Acuario",
+                      fill=ov_mut, font=("Segoe UI", 7))
 
     def _construir_datos_actuales(self, pid=None, label=None):
         return construir_paleta_completa(
@@ -936,6 +1153,26 @@ class EstudioVisualApp:
         except Exception:
             return False
 
+    def _abrir_gdocs_sync(self):
+        en_uso, _ = self.ui_guard.soffice_usa_perfil(self.user_dir)
+        if en_uso and self._enviar_comando_vivo({"accion": "gdocs_abrir_gestor"}):
+            self.lbl_estado.configure(text="Abriendo gestor de Google Docs desde Writer…")
+            return
+        try:
+            import subprocess as _sp
+            ruta_gd = os.path.join(AQUI, "gdocs_sync.py")
+            if os.path.isfile(ruta_gd):
+                osc = "1" if bool(self.var_oscuro.get()) else "0"
+                args_gd = [sys.executable, ruta_gd, "--oscuro", osc]
+                if self.ruta_cmd:
+                    args_gd += ["--cmd", self.ruta_cmd,
+                                "--resp", os.path.join(os.path.dirname(os.path.abspath(self.ruta_cmd)),
+                                                       "aquarius-resp.json")]
+                _sp.Popen(args_gd, creationflags=getattr(_sp, "CREATE_NO_WINDOW", 0))
+                self.lbl_estado.configure(text="Gestor de Google Docs abierto.")
+        except Exception as exc:
+            self.lbl_estado.configure(text=f"No pude abrir Google Docs Sync: {exc}")
+
     def _aplicar_geometria_live(self):
         preset = self.var_page_preset.get()
         if self._enviar_comando_vivo({"accion": "aplicar_geometria_pagina", "preset_id": preset}):
@@ -950,7 +1187,8 @@ class EstudioVisualApp:
             meta = max(50, int(self.var_meta.get().strip()))
         except Exception:
             meta = 500
-        # Si los colores difieren del tema elegido, guardar/actualizar preset 'personalizado_estudio'
+        # Solo los cinco colores de papel/escritorio crean el preset personalizado.
+        # Apariencia e iconos son overrides del workspace y no deben clonar un tema.
         tema_sel = resolver_tema(self.tema_actual_id, self.ruta_temas)
         pal_sel = tema_sel.get("palette") or {}
         cambio_color = any(
@@ -962,10 +1200,9 @@ class EstudioVisualApp:
                 ("DocBoundaries", self.var_border),
                 ("AccentColor", self.var_accent),
             )
-        ) or (tema_sel.get("symbol_style") != self.var_iconos.get()) or (
-            (int(tema_sel.get("application_appearance", 2)) == 2) != bool(self.var_oscuro.get())
         )
         tema_id = self.tema_actual_id
+        tema_final = tema_sel
         if cambio_color:
             tema_id = "estudio_usuario"
             guardar_preset_personalizado(
@@ -974,7 +1211,13 @@ class EstudioVisualApp:
                 self.ruta_temas,
             )
             self.tema_actual_id = tema_id
+            tema_final = resolver_tema(tema_id, self.ruta_temas)
             self._poblar_lista_paletas()
+
+        apar_deseada = 2 if bool(self.var_oscuro.get()) else 1
+        apar_override = apar_deseada if apar_deseada != int(tema_final.get("application_appearance", 2)) else None
+        icono_deseado = str(self.var_iconos.get() or "").strip()
+        icono_override = icono_deseado if icono_deseado != tema_final.get("symbol_style") else None
 
         nuevo_ws = {
             "version": 2,
@@ -986,8 +1229,11 @@ class EstudioVisualApp:
             "session_goal_words": meta,
             "dialogue_style": self.var_dialogos.get(),
             "page_preset": self.var_page_preset.get(),
+            "application_appearance_override": apar_override,
+            "symbol_style_override": icono_override or None,
         }
         self.ui_guard.escribir_estado_workspace(self.user_dir, nuevo_ws)
+        self.ws_estado = dict(nuevo_ws)
         en_uso, _ = self.ui_guard.soffice_usa_perfil(self.user_dir)
         if en_uso and self._enviar_comando_vivo({"accion": "aplicar_estudio", "estado": nuevo_ws}):
             self.lbl_estado.configure(text="Cambios enviados al perfil activo (recarga segura si cambia Ribbon/cromo).")
@@ -1004,7 +1250,7 @@ class EstudioVisualApp:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Estudio Visual y Rescate de Temas Aquarius")
+    ap = argparse.ArgumentParser(description="Estudio Visual y Rescate de Temas Acuario")
     ap.add_argument("--rescatar-xcu", default="", help="Ruta a registrymodifications.xcu para rescatar esquemas")
     ap.add_argument("--temas", default=RUTA_THEME_DEFECTO, help="Ruta a aquarius_theme.json")
     ap.add_argument("--perfil", default="real", help="Perfil LibreOffice (clon, real o ruta)")

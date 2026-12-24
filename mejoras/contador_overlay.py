@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-r"""HUD flotante Aquarius («Aquarius ▾») y Paleta de Comandos («Ctrl+Alt+A»).
+r"""HUD flotante Acuario («Acuario ▾») y Paleta de Comandos («Ctrl+Alt+A»).
 
 Ventana externa sin bordes (Tk), con estilos Win32 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW para no
 robar jamás el foco mientras acompaña a LibreOffice Writer. Acabado nativo nítido para Windows 10
@@ -28,6 +28,16 @@ if AQUI not in sys.path:
 
 user32 = ctypes.windll.user32
 kernel32 = ctypes.windll.kernel32
+try:
+    gdi32 = ctypes.windll.gdi32
+    gdi32.CreateRoundRectRgn.restype = wintypes.HRGN
+    gdi32.CreateRoundRectRgn.argtypes = [ctypes.c_int] * 6
+    gdi32.DeleteObject.restype = wintypes.BOOL
+    gdi32.DeleteObject.argtypes = [wintypes.HGDIOBJ]
+    user32.SetWindowRgn.restype = ctypes.c_int
+    user32.SetWindowRgn.argtypes = [wintypes.HWND, wintypes.HRGN, wintypes.BOOL]
+except Exception:
+    gdi32 = None
 
 WS_EX_NOACTIVATE = 0x08000000
 WS_EX_TOOLWINDOW = 0x00000080
@@ -51,18 +61,24 @@ ESPACIOS_ETIQUETAS = [
     ("word", "Word Ribbon (Estándar)"),
     ("word_compacto", "Word Compacto"),
     ("clasico", "Writer Clásico"),
-    ("aquarius", "Aquarius Minimalista"),
+    ("aquarius", "Acuario Minimalista"),
     ("concentracion", "Modo Concentración (Ctrl+Alt+Shift+F)"),
 ]
 
 _DEFECTO_OVERLAY = {
     "fondo": "#111C24",
+    "superficie": "#172530",
     "borde": "#2E5361",
     "texto": "#9FE3D6",
     "fila": "#D8E6E8",
     "muted": "#8FA6AD",
     "hover": "#16222C",
     "accent": "#175E68",
+    "accent_soft": "#163540",
+    "ok": "#34D399",
+    "ok_soft": "#123029",
+    "warn": "#FBBF24",
+    "warn_soft": "#362B16",
     "sprint": "#8FA6AD",
     "progress_bg": "#1B2A35",
     "progress_fg": "#8FD8B4",
@@ -70,6 +86,9 @@ _DEFECTO_OVERLAY = {
     "swatch_doc": "#111B24",
     "swatch_border": "#243B4A",
 }
+
+POSICIONES_HUD = ("izquierda", "centro", "derecha")
+POSICIONES_ETIQUETAS = {"centro": "Centro", "izquierda": "Izquierda", "derecha": "Derecha"}
 
 
 def _cargar_estudio():
@@ -101,7 +120,7 @@ def _colores_overlay(tema_id=None):
         with open(ruta, encoding="utf-8") as f:
             ov = json.load(f).get("overlay") or {}
         res = dict(_DEFECTO_OVERLAY)
-        res.update({k: ov.get(k) or v for k, v in _DEFECTO_OVERLAY.items() if k in ov or k in _DEFECTO_OVERLAY})
+        res.update({k: ov[k] for k in ov if ov.get(k)})
         return res
     except Exception:
         return dict(_DEFECTO_OVERLAY)
@@ -424,6 +443,20 @@ def _aplicar_estetica_dwm(hwnd, hex_borde, _dwm=None):
             pass
 
 
+def _aplicar_region_redondeada(hwnd, w, h, radio=18):
+    """Recorta esquinas redondeadas nativas en Windows sin interferir con tests sin HWND."""
+    if not hwnd or gdi32 is None or w < 12 or h < 12:
+        return
+    try:
+        r = max(4, min(int(radio), int(w // 2), int(h // 2)))
+        hrgn = gdi32.CreateRoundRectRgn(0, 0, int(w) + 1, int(h) + 1, r, r)
+        if hrgn:
+            if not user32.SetWindowRgn(wintypes.HWND(hwnd), hrgn, True):
+                gdi32.DeleteObject(hrgn)
+    except Exception:
+        pass
+
+
 class _MONITORINFO(ctypes.Structure):
     _fields_ = [
         ("cbSize", wintypes.DWORD),
@@ -452,6 +485,152 @@ def _area_trabajo_ventana(hwnd):
         return (r.left, r.top, r.right, r.bottom)
     except Exception:
         return None
+
+
+def calcular_rect_pagina_visible(rect_writer, view_rect, page_width_100mm,
+                                 visible_width_twips, scroll_x_twips=0):
+    """Deriva el rect visible de papel desde la vista Writer y su desplazamiento horizontal.
+
+    `view_rect` usa getContainerWindow().getPosSize(): en Writer visible esas
+    coordenadas son de pantalla (coinciden con getLocationOnScreen); se conserva
+    un fallback relativo para valores headless cerca de (0,0).
+    `visible_width_twips` y `scroll_x_twips` son los campos 5 y 3 del ViewData probado
+    en esta versión. Devuelve None ante datos ausentes/inválidos para activar fallback.
+    """
+    try:
+        wl, wt, wr, wb = (int(v) for v in rect_writer)
+        vx, vy, vw, vh = (int(v) for v in view_rect)
+        page_w = float(page_width_100mm)
+        visible_twips = float(visible_width_twips)
+        scroll_twips = float(scroll_x_twips or 0)
+        if vw <= 0 or vh <= 0 or page_w <= 0 or visible_twips <= 0:
+            return None
+
+        def _a_pantalla(valor, minimo, maximo):
+            if minimo <= valor <= maximo:
+                return valor
+            if 0 <= valor <= (maximo - minimo):
+                return minimo + valor
+            return None
+
+        ox = _a_pantalla(vx, wl, wr)
+        oy = _a_pantalla(vy, wt, wb)
+        if ox is None or oy is None:
+            return None
+        escala = vw / visible_twips
+        ancho_twips = page_w * 1440.0 / 2540.0
+        ancho_px = ancho_twips * escala
+        if ancho_px <= 0:
+            return None
+        left = ox + (vw - ancho_px) / 2.0 - scroll_twips * escala
+        right = left + ancho_px
+        return (int(round(left)), int(oy), int(round(right)), int(oy + vh))
+    except Exception:
+        return None
+
+
+def calcular_layout_hud(rect_writer, rect_pagina, area_trabajo, ancho_solicitado,
+                        alto_solicitado, posicion="izquierda", ancho_minimo=44,
+                        elevacion=10):
+    """Coloca/compacta HUD o popup sin cruzar la hoja cuando hay gutter medido.
+
+    Devuelve `(x, y, ancho, alto, confianza)`. confianza=True significa que la
+    página fue medida y la ventana cabe entera en un gutter; sin ese dato se usa
+    un fallback compacto y se marca False.
+    """
+    try:
+        l, t, r, b = (int(v) for v in rect_writer)
+        wl, wt, wr, wb = (int(v) for v in (area_trabajo or rect_writer))
+        req_w, req_h = max(1, int(ancho_solicitado)), max(1, int(alto_solicitado))
+        min_w = max(1, int(ancho_minimo))
+    except Exception:
+        return (0, 0, 44, 44, False)
+
+    max_w = max(1, wr - wl - 12)
+    max_h = max(1, wb - wt - 12)
+    ancho = min(req_w, max_w)
+    alto = min(req_h, max_h)
+    recortado = ancho != req_w or alto != req_h
+    gap = 8
+    candidato_izq = max(wl + 6, l + 18)
+    candidato_der = max(wl + 6, r - ancho - 24)
+    confianza = False
+
+    if rect_pagina:
+        try:
+            pl, _pt, pr, _pb = (int(v) for v in rect_pagina)
+        except Exception:
+            rect_pagina = None
+        else:
+            avail_izq = max(0, min(wr - 6, pl - gap) - candidato_izq)
+            x_der = max(wl + 6, pr + gap)
+            avail_der = max(0, wr - 6 - x_der)
+            orden = ("izquierda", "derecha")
+            if posicion == "derecha":
+                orden = ("derecha", "izquierda")
+            elif posicion == "centro":
+                orden = (("izquierda", "derecha") if avail_izq >= avail_der
+                         else ("derecha", "izquierda"))
+
+            anchos = {"izquierda": avail_izq, "derecha": avail_der}
+            xs = {"izquierda": candidato_izq, "derecha": x_der}
+            lado = next((p for p in orden if anchos[p] >= req_w), None)
+            if lado is None:
+                lado = next((p for p in orden if anchos[p] >= min_w), None)
+            if lado is not None:
+                ancho = min(req_w, anchos[lado])
+                x = xs[lado]
+                confianza = True
+            else:
+                # No hay gutter suficiente: mantener una pestaña pequeña en el borde
+                # inferior preferido, en vez de extender la barra larga sobre la hoja.
+                ancho = min(min_w, max_w)
+                x = wl + 6 if posicion != "derecha" else wr - ancho - 6
+                confianza = False
+    else:
+        ancho = min(ancho, 240)
+        if posicion == "derecha":
+            x = r - ancho - 24
+        elif posicion == "centro":
+            x = l + max(18, ((r - l) - ancho) // 2)
+        else:
+            x = l + 18
+
+    x = max(wl + 6, min(int(x), wr - ancho - 6))
+    bottom = min(b - int(elevacion), wb - 6)
+    y = max(wt + 6, bottom - alto)
+    if y + alto > wb - 6:
+        alto = max(1, wb - 6 - y)
+        confianza = False
+    if recortado:
+        confianza = False
+    return (int(x), int(y), int(ancho), int(alto), bool(confianza))
+
+
+def calcular_posicion_hud(rect_writer, area_trabajo, ancho, alto,
+                          posicion="izquierda", elevacion=10):
+    """Posicion (x, y) de la capsula HUD dentro de la ventana de Writer.
+
+    - izquierda (por defecto): pegada al borde izquierdo, sobre el margen oscuro.
+    - centro / derecha: variantes conservadas para el selector.
+    El borde INFERIOR queda fijo (arriba de la barra de estado), asi que cualquier
+    menu que aumente 'alto' se despliega hacia arriba y no tapa la linea de escritura.
+    Se acota al area de trabajo del monitor para no salirse de la pantalla.
+    """
+    l, t, r, b = (int(v) for v in rect_writer)
+    w, h = max(1, int(ancho)), max(1, int(alto))
+    if posicion == "izquierda":
+        x = l + 18
+    elif posicion == "derecha":
+        x = r - w - 24
+    else:
+        x = l + max(18, ((r - l) - w) // 2)
+    y = b - 14 - int(elevacion) - h
+    if area_trabajo:
+        wl, wt, wr, wb = (int(v) for v in area_trabajo)
+        x = max(wl + 6, min(x, wr - w - 6))
+        y = max(wt + 6, min(y, wb - h - 6))
+    return (x, y)
 
 
 def aplicar_noactivate(hwnd):
@@ -521,6 +700,14 @@ CATALOGO_COMANDOS_BASE = [
     {"id": "tinta", "titulo": "Restablecer tinta automática (sanear colores)", "categoria": "Editorial", "atajo": "", "payload": {"accion": "restablecer_tinta"}},
     {"id": "tts", "titulo": "Leer en voz alta (Play / Stop local)", "categoria": "Revisión", "atajo": "", "payload": {"accion": "leer_en_voz_toggle"}},
     {"id": "sprint", "titulo": "Sprint de escritura (iniciar o terminar)", "categoria": "Productividad", "atajo": "Ctrl+Alt+Shift+S", "payload": {"accion": "sprint_toggle"}},
+    {"id": "sprint_25", "titulo": "Sprint rápido: 25 minutos", "categoria": "Productividad", "atajo": "", "payload": {"accion": "sprint_iniciar", "meta_min": 25, "meta_palabras": 0}},
+    {"id": "sprint_15", "titulo": "Sprint rápido: 15 minutos", "categoria": "Productividad", "atajo": "", "payload": {"accion": "sprint_iniciar", "meta_min": 15, "meta_palabras": 0}},
+    {"id": "sprint_500", "titulo": "Sprint por meta: 500 palabras", "categoria": "Productividad", "atajo": "", "payload": {"accion": "sprint_iniciar", "meta_min": 0, "meta_palabras": 500}},
+    {"id": "sprint_pausa", "titulo": "Sprint: pausar o reanudar", "categoria": "Productividad", "atajo": "", "payload": {"accion": "sprint_pausar"}},
+    {"id": "gdocs_gestor", "titulo": "Google Docs: configurar y sincronizar…", "categoria": "Google Docs", "atajo": "", "payload": {"accion": "gdocs_abrir_gestor"}},
+    {"id": "gdocs_sync", "titulo": "Google Docs: sincronizar documento ahora", "categoria": "Google Docs", "atajo": "Ctrl+Alt+Shift+G", "payload": {"accion": "gdocs_sincronizar_ahora"}},
+    {"id": "gdocs_nuevo", "titulo": "Google Docs: crear y vincular nuevo doc", "categoria": "Google Docs", "atajo": "", "payload": {"accion": "gdocs_vincular_nuevo"}},
+    {"id": "gdocs_web", "titulo": "Google Docs: abrir en el navegador", "categoria": "Google Docs", "atajo": "", "payload": {"accion": "gdocs_abrir_web"}},
     {"id": "snapshot", "titulo": "Guardar snapshot y ver diff", "categoria": "Versiones", "atajo": "", "payload": {"accion": "guardar_snapshot", "abrir_diff": True}},
     {"id": "exp_ao3_clip", "titulo": "Exportar limpio: HTML AO3 al portapapeles", "categoria": "Exportar", "atajo": "", "payload": {"accion": "exportar_limpio", "formato": "ao3_portapapeles"}},
     {"id": "exp_ao3_file", "titulo": "Exportar limpio: HTML AO3 a archivo", "categoria": "Exportar", "atajo": "", "payload": {"accion": "exportar_limpio", "formato": "ao3_html"}},
@@ -534,7 +721,7 @@ CATALOGO_COMANDOS_BASE = [
     {"id": "ws_word", "titulo": "Espacio: Word Ribbon (En pestañas)", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "word"}},
     {"id": "ws_compacto", "titulo": "Espacio: Word Compacto", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "word_compacto"}},
     {"id": "ws_clasico", "titulo": "Espacio: Writer Clásico", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "clasico"}},
-    {"id": "ws_aquarius", "titulo": "Espacio: Aquarius Minimalista", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "aquarius"}},
+    {"id": "ws_aquarius", "titulo": "Espacio: Acuario Minimalista", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "aquarius"}},
     {"id": "ws_conc", "titulo": "Espacio: Modo Concentración", "categoria": "Espacio", "atajo": "Ctrl+Alt+Shift+F", "payload": {"accion": "cambiar_espacio", "espacio": "concentracion"}},
     {"id": "reglas_on", "titulo": "Mostrar reglas de Writer", "categoria": "Vista", "atajo": "", "payload": {"accion": "aplicar_preferencias", "show_rulers": True}},
     {"id": "reglas_off", "titulo": "Ocultar reglas de Writer", "categoria": "Vista", "atajo": "", "payload": {"accion": "aplicar_preferencias", "show_rulers": False}},
@@ -647,7 +834,7 @@ class PaletaComandos:
         # Cabecera / Buscador
         cab = tk.Frame(marco, bg=self.ov["fondo"], padx=10, pady=8)
         cab.pack(fill="x")
-        tk.Label(cab, text="AQUARIUS", bg=self.ov["accent"], fg="#FFFFFF",
+        tk.Label(cab, text="ACUARIO", bg=self.ov["accent"], fg="#FFFFFF",
                  font=("Segoe UI", 7, "bold"), padx=6, pady=2).pack(side="left", padx=(0, 8))
         self.var_q = tk.StringVar()
         self.entry = tk.Entry(cab, textvariable=self.var_q, bg=self.ov["fondo"], fg=self.ov["fila"],
@@ -680,7 +867,17 @@ class PaletaComandos:
         self.top.bind("<FocusOut>", self._al_perder_foco)
 
         self.top.update_idletasks()
-        _forzar_foco_a_hwnd(self.hwnd_top())
+        hw_pal = self.hwnd_top()
+        try:
+            gw, gh, gx, gy = self._pos_geom
+            user32.SetWindowPos(
+                wintypes.HWND(hw_pal), wintypes.HWND(-1),
+                int(gx), int(gy), int(gw), int(gh), 0x0010,
+            )
+        except Exception:
+            pass
+        _aplicar_region_redondeada(hw_pal, 540, 368, radio=14)
+        _forzar_foco_a_hwnd(hw_pal)
         self.entry.focus_force()
 
     def hwnd_top(self):
@@ -703,6 +900,7 @@ class PaletaComandos:
             y = rc[1] + 90
         else:
             x, y = 260, 140
+        self._pos_geom = (w, h, x, y)
         self.top.geometry(f"{w}x{h}+{x}+{y}")
 
     def _al_escribir(self):
@@ -730,23 +928,30 @@ class PaletaComandos:
         for idx, it in enumerate(visibles):
             sel = idx == self.indice
             bg = self.ov["hover"] if sel else self.ov["fondo"]
+            chip_bg = self.ov.get("accent_soft", self.ov["hover"]) if sel else self.ov.get("superficie", self.ov["hover"])
+            chip_fg = self.ov.get("progress_fg", self.ov["texto"]) if sel else self.ov["texto"]
             fila = tk.Frame(self.lista_frame, bg=bg, cursor="hand2")
-            fila.pack(fill="x", pady=1)
-            cat_lbl = tk.Label(fila, text=it.get("categoria", ""), bg=bg, fg=self.ov["texto"],
-                               font=("Segoe UI", 8, "bold"), width=10, anchor="w", padx=8, pady=4)
-            cat_lbl.pack(side="left")
+            fila.pack(fill="x", pady=1, padx=2)
+            cat_lbl = tk.Label(fila, text=it.get("categoria", ""), bg=chip_bg, fg=chip_fg,
+                               font=("Segoe UI", 8, "bold"), width=10, anchor="center", padx=6, pady=3)
+            cat_lbl.pack(side="left", padx=(4, 6), pady=2)
             tit_lbl = tk.Label(fila, text=it.get("titulo", ""), bg=bg, fg=self.ov["fila"],
-                               font=("Segoe UI", 9), anchor="w")
+                               font=("Segoe UI", 9, "bold" if sel else "normal"), anchor="w")
             tit_lbl.pack(side="left", fill="x", expand=True)
             atajo = it.get("atajo", "")
             widgets = [fila, cat_lbl, tit_lbl]
+            hover_widgets = [fila, tit_lbl]
             if atajo:
                 at_lbl = tk.Label(fila, text=atajo, bg=bg, fg=self.ov["muted"],
                                   font=("Consolas", 8), padx=8)
                 at_lbl.pack(side="right")
                 widgets.append(at_lbl)
+                hover_widgets.append(at_lbl)
             for wg in widgets:
                 wg.bind("<Button-1>", lambda _e, i=idx: self._clic_item(i))
+                if not sel:
+                    wg.bind("<Enter>", lambda _e, hw=hover_widgets: [w.configure(bg=self.ov["hover"]) for w in hw])
+                    wg.bind("<Leave>", lambda _e, hw=hover_widgets: [w.configure(bg=self.ov["fondo"]) for w in hw])
 
     def _clic_item(self, idx):
         self.indice = idx
@@ -792,13 +997,284 @@ class PaletaComandos:
             _devolver_foco_hwnd(0, hw_w)
 
 
-# ------------------------------------------------------------------ Cápsula HUD Aquarius
+# ------------------------------------------------------------------ Cápsula HUD Acuario
+
+def formatear_tiempo_lectura(palabras, ppm=200):
+    pal = max(0, int(palabras or 0))
+    if pal == 0:
+        return "0 min"
+    mins = pal / float(max(1, int(ppm or 200)))
+    if mins < 1.0:
+        return "< 1 min"
+    return "~%d min" % max(1, int(round(mins)))
+
+
+def parsear_entrada_sprint(texto):
+    """Parsea '25', '25m', '1500w' o '1500p'. Devuelve (meta_min, meta_palabras, error_o_None)."""
+    s = str(texto or "").strip().lower()
+    if not s:
+        return (0, 0, "Escribe minutos (ej. 25) o palabras con w (ej. 800w).")
+    es_pal = False
+    for suf in ("palabras", "pal.", "pal", "words", "w", "p"):
+        if s.endswith(suf):
+            es_pal = True
+            s = s[:-len(suf)].strip()
+            break
+    if not es_pal:
+        for suf in ("minutos", "min.", "min", "m"):
+            if s.endswith(suf):
+                s = s[:-len(suf)].strip()
+                break
+    s = s.replace(".", "").replace(",", "").strip()
+    if not s.isdigit():
+        return (0, 0, "Usa un entero: minutos (1–480) o palabras con w (50–100000w).")
+    val = int(s)
+    if es_pal:
+        if val < 50 or val > 100000:
+            return (0, 0, "La meta en palabras debe estar entre 50 y 100.000.")
+        return (0, val, None)
+    if val < 1 or val > 480:
+        return (0, 0, "La duración debe estar entre 1 y 480 minutos.")
+    return (val, 0, None)
+
+
+def formatear_tiempo_sprint(seg):
+    s = max(0, int(round(seg)))
+    h = s // 3600
+    m = (s % 3600) // 60
+    r = s % 60
+    if h > 0:
+        return "%d:%02d:%02d" % (h, m, r)
+    return "%02d:%02d" % (m, r)
+
+
+def formatear_chip_sprint(sp, ahora=None):
+    """Devuelve (texto, ratio_progreso, pausado) para el chip en vivo de Sprint."""
+    if not isinstance(sp, dict) or not sp:
+        return ("⏱ Sprint", None, False)
+    ts_now = time.time() if ahora is None else float(ahora)
+    ganadas = int(sp.get("ganadas", 0))
+    meta_pal = int(sp.get("meta_palabras", 0) or 0)
+    meta_min = int(sp.get("meta_min", 0) or 0)
+    pausado = bool(sp.get("pausado", False))
+    pausado_acum = float(sp.get("pausado_acum", 0.0) or 0.0)
+    inicio_ts = sp.get("inicio_ts")
+    if inicio_ts is not None:
+        if pausado and sp.get("pausa_desde_ts"):
+            efectivo = max(0.0, float(sp["pausa_desde_ts"]) - float(inicio_ts) - pausado_acum)
+        else:
+            efectivo = max(0.0, ts_now - float(inicio_ts) - pausado_acum)
+    else:
+        efectivo = max(0.0, float(sp.get("transcurrido_seg", 0.0) or 0.0))
+
+    trans_min = efectivo / 60.0
+    ritmo = int(round(ganadas / trans_min)) if trans_min >= 0.05 else 0
+    pref = "⏸" if pausado else ("🎯" if meta_pal > 0 else "⏱")
+
+    if meta_pal > 0:
+        ratio = min(1.0, max(0.0, ganadas / float(meta_pal)))
+        txt = "%s %+d/%d pal." % (pref, ganadas, meta_pal)
+        if ritmo > 0:
+            txt += " · %d ppm" % ritmo
+        return (txt, ratio, pausado)
+
+    meta_seg = max(60.0, float(meta_min or 25) * 60.0)
+    restante = max(0.0, meta_seg - efectivo)
+    ratio = min(1.0, max(0.0, efectivo / meta_seg))
+    txt = "%s %s · %+d pal." % (pref, formatear_tiempo_sprint(restante), ganadas)
+    if ritmo > 0:
+        txt += " · %d ppm" % ritmo
+    return (txt, ratio, pausado)
+
+
+def modo_ancho_hud(ancho):
+    """Modo visual según el ancho final disponible, del estado de borde al completo."""
+    try:
+        w = int(ancho)
+    except Exception:
+        return "compact"
+    if w < 90:
+        return "edge"
+    if w < 200:
+        return "micro"
+    if w < 240:
+        return "compact"
+    if w < 340:
+        return "medium"
+    return "full"
+
+
+def formatear_chip_sprint_compacto(sp, ahora=None):
+    """Chip Sprint corto para cápsulas estrechas: conserva restante/meta y ganadas."""
+    if not isinstance(sp, dict) or not sp:
+        return "▸ Sprint"
+    txt, _ratio, pausado = formatear_chip_sprint(sp, ahora=ahora)
+    cuerpo = txt[1:].strip() if txt else ""
+    partes = [p.strip() for p in cuerpo.split("·") if p.strip()]
+    if int(sp.get("meta_palabras", 0) or 0) > 0:
+        cuerpo_corto = partes[0].lstrip("+").replace(" pal.", "") if partes else ""
+    elif len(partes) >= 2:
+        cuerpo_corto = "%s %s" % (partes[0], partes[1].replace(" pal.", ""))
+    else:
+        cuerpo_corto = partes[0] if partes else ""
+    prefijo = "⏸" if pausado else "●"
+    return ("%s %s" % (prefijo, cuerpo_corto)).strip()
+
+
+def controles_sprint(sp):
+    """(texto, accion, cancelar) del control rapido de Sprint en la capsula.
+
+    Un clic pausa o reanuda (el motor alterna con 'sprint_pausar'); la X cancela.
+    Sin sprint activo no se muestra ningun control.
+    """
+    if not isinstance(sp, dict) or not sp:
+        return (None, None, False)
+    if sp.get("pausado"):
+        return ("\u25b6", "sprint_pausar", True)
+    return ("\u23f8", "sprint_pausar", True)
+
+
+def formatear_chip_gdocs(gd):
+    """Devuelve (texto, nivel) para el chip de Google Docs ('normal'|'ok'|'warn')."""
+    if not isinstance(gd, dict) or not gd:
+        return ("☁ Docs", "normal")
+    est = str(gd.get("estado") or "")
+    if not gd.get("conectado"):
+        return ("☁ Docs", "normal")
+    if est == "sincronizando":
+        return ("☁ ↻", "ok")
+    if est == "reconectar":
+        return ("☁ Reconectar", "warn")
+    if est == "pendiente":
+        return ("☁ ↓", "warn")
+    if est in ("conflicto", "error"):
+        return ("☁ !", "warn")
+    if gd.get("vinculado"):
+        return ("☁ ✓", "ok")
+    return ("☁ Docs", "normal")
+
 
 def formatear_capsula_hud(datos, metrica="palabras", formato_base=""):
     pal_hoy = datos.get("palabras_hoy")
     if pal_hoy is None:
         return formato_base
     return "%s · +%s hoy" % (formato_base, fmt_num(pal_hoy))
+
+
+class DialogoSprintPersonalizado:
+    """Mini diálogo oscuro para iniciar un sprint personalizado sin InputBox de Basic."""
+
+    def __init__(self, pildora):
+        self.pildora = pildora
+        ov = pildora.ov
+        self.top = tk.Toplevel(pildora.root)
+        self.top.overrideredirect(True)
+        self.top.attributes("-topmost", True)
+        self.top.configure(bg=ov["borde"])
+        _aplicar_estetica_dwm(self.hwnd_top(), ov["borde"])
+
+        marco = tk.Frame(self.top, bg=ov["fondo"], padx=14, pady=12)
+        marco.pack(fill="both", expand=True, padx=1, pady=1)
+
+        tk.Label(marco, text="Sprint personalizado", fg=ov["texto"], bg=ov["fondo"],
+                 font=("Segoe UI", 10, "bold"), anchor="w").pack(fill="x")
+        tk.Label(marco, text="Minutos (ej. 20) o palabras con w (ej. 800w):", fg=ov["muted"],
+                 bg=ov["fondo"], font=("Segoe UI", 9), anchor="w").pack(fill="x", pady=(2, 6))
+
+        fila = tk.Frame(marco, bg=ov["fondo"])
+        fila.pack(fill="x")
+        self.var = tk.StringVar(value="25")
+        self.entry = tk.Entry(
+            fila, textvariable=self.var, bg=ov["hover"], fg=ov["fila"],
+            insertbackground=ov["texto"], relief="flat", font=("Segoe UI", 11),
+            highlightbackground=ov["borde"], highlightthickness=1, width=14,
+        )
+        self.entry.pack(side="left", fill="x", expand=True, ipady=4)
+
+        btn_ok = tk.Label(fila, text="▶ Iniciar", fg="#FFFFFF", bg=ov["accent"],
+                          font=("Segoe UI", 9, "bold"), padx=12, pady=5, cursor="hand2")
+        btn_ok.pack(side="left", padx=(8, 0))
+        btn_ok.bind("<Button-1>", self._confirmar)
+
+        self.lbl_err = tk.Label(marco, text="Enter para iniciar · Esc para cancelar",
+                                fg=ov["muted"], bg=ov["fondo"], font=("Segoe UI", 8), anchor="w")
+        self.lbl_err.pack(fill="x", pady=(6, 0))
+
+        self.entry.bind("<Return>", self._confirmar)
+        self.entry.bind("<Escape>", lambda _e: self.cerrar())
+        self.top.bind("<Escape>", lambda _e: self.cerrar())
+
+        self.top.update_idletasks()
+        w, h = 340, max(124, self.top.winfo_reqheight())
+        rc = pildora.rect_writer
+        if rc:
+            l, t, r, b = rc
+            x = l + max(20, ((r - l) - w) // 2)
+            y = b - h - 72
+        else:
+            x, y = 200, 300
+        self.top.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        self.top.update_idletasks()
+        hw_sp = self.hwnd_top()
+        try:
+            user32.SetWindowPos(
+                wintypes.HWND(hw_sp), wintypes.HWND(-1),
+                int(x), int(y), int(w), int(h), 0x0010,
+            )
+        except Exception:
+            pass
+        _aplicar_region_redondeada(hw_sp, w, h, radio=12)
+        self.entry.selection_range(0, "end")
+        self._tomar_foco()
+
+    def hwnd_top(self):
+        try:
+            self.top.update_idletasks()
+            h = self.top.winfo_id()
+            while True:
+                p = user32.GetParent(h)
+                if not p:
+                    break
+                h = p
+            return h
+        except Exception:
+            return 0
+
+    def _tomar_foco(self):
+        try:
+            _forzar_foco_a_hwnd(self.hwnd_top())
+            self.top.focus_force()
+            self.entry.focus_set()
+        except Exception:
+            pass
+
+    def _confirmar(self, _e=None):
+        m_min, m_pal, err = parsear_entrada_sprint(self.var.get())
+        if err:
+            self.lbl_err.configure(text=err, fg="#F87171")
+            return "break"
+        hw_w = self.pildora.hwnd_writer
+        self._destruir()
+        self.pildora.despachar_comando({
+            "accion": "sprint_iniciar", "meta_min": m_min, "meta_palabras": m_pal
+        })
+        if hw_w:
+            self.pildora.root.after(40, lambda: _forzar_foco_a_hwnd(hw_w))
+        return "break"
+
+    def _destruir(self):
+        if self.pildora.paleta is self:
+            self.pildora.paleta = None
+        try:
+            self.top.destroy()
+        except Exception:
+            pass
+
+    def cerrar(self):
+        hw_w = self.pildora.hwnd_writer
+        self._destruir()
+        if hw_w:
+            _forzar_foco_a_hwnd(hw_w)
 
 
 class Pildora:
@@ -815,18 +1291,37 @@ class Pildora:
         self.hwnd_writer = None
         self.rect_writer = None
         self.menu_abierto = False
+        self._modo_ancho = "full"
+        self._layout_confianza = False
+        self._colocando = False
         self.subvista = "principal"
         self.paleta = None
         self.datos = None
         self.ultimo_mtime = None
         self.ultimo_resp_mtime = None
         self.ultimo_palette_nonce = 0
+        self.ultimo_retarget_nonce = 0
         self.tema_activo = None
         self.visible_estado = None
         self.ultimo_texto = None
+        self.ultimo_hoy_texto = None
+        self.ultimo_sprint_texto = None
+        self.ultimo_gdocs_texto = None
+        self._ultimo_sprint_tick = 0.0
+        self._ultimo_contador_refresh = 0.0
         self.toast_texto = ""
         self.toast_hasta = 0.0
         self.metrica = "palabras"
+        self.ruta_pos = os.path.join(os.path.dirname(os.path.abspath(ruta_metrica)), "contador-posicion.txt") if ruta_metrica else ""
+        self.posicion = "izquierda"
+        if self.ruta_pos:
+            try:
+                with open(self.ruta_pos, encoding="utf-8") as fp:
+                    p0 = fp.read().strip()
+                    if p0 in POSICIONES_HUD:
+                        self.posicion = p0
+            except Exception:
+                pass
         try:
             with open(ruta_metrica, encoding="utf-8") as f:
                 m0 = f.read().strip()
@@ -852,44 +1347,143 @@ class Pildora:
             pass
 
         self.menu = tk.Frame(self.cont, bg=self.ov["fondo"])
+        self.menu_canvas = tk.Canvas(self.menu, bg=self.ov["fondo"], highlightthickness=0, bd=0)
+        self.menu_barra = tk.Scrollbar(self.menu, orient="vertical", command=self.menu_canvas.yview, troughcolor=self.ov["fondo"], bg=self.ov["superficie"], activebackground=self.ov["hover"], highlightbackground=self.ov["borde"])
+        self.menu_inner = tk.Frame(self.menu_canvas, bg=self.ov["fondo"])
+        self._menu_window = self.menu_canvas.create_window((0, 0), window=self.menu_inner, anchor="nw")
+        self.menu_canvas.configure(yscrollcommand=self.menu_barra.set)
+        self.menu_barra.pack(side="right", fill="y")
+        self.menu_canvas.pack(side="left", fill="both", expand=True)
+        self.menu_canvas.bind("<Configure>", self._al_redimensionar_menu)
+        self.menu_inner.bind("<Configure>", lambda _e: self._actualizar_scroll_menu())
+        for _seq in ("<MouseWheel>", "<Button-4>", "<Button-5>"):
+            self.menu_canvas.bind(_seq, self._al_rueda_menu)
+            self.menu_inner.bind(_seq, self._al_rueda_menu)
+            self.menu_barra.bind(_seq, self._al_rueda_menu)
         self.filas = {}
-        self.fila_sprint = tk.Label(self.menu, text="", fg=self.ov["sprint"], bg=self.ov["fondo"],
+        self.fila_sprint = tk.Label(self.menu_inner, text="", fg=self.ov["sprint"], bg=self.ov["fondo"],
                                     font=("Segoe UI", 9), anchor="w", padx=12, pady=3)
 
-        # Cápsula inferior: [Aquarius ▾ | métricas | (Stop TTS)] + micro-barra de progreso
+        # Cápsula inferior moderna redondeada:
+        # [ 1.240 palabras ▾  (+320 hoy) | ⏱ Sprint | ○ Docs | (■ Voz) | Acuario ▾ ]
         self.barra_wrap = tk.Frame(self.cont, bg=self.ov["fondo"])
         self.barra_wrap.pack(side="bottom", fill="x")
 
-        self.fila_capsula = tk.Frame(self.barra_wrap, bg=self.ov["fondo"])
+        self.fila_capsula = tk.Frame(self.barra_wrap, bg=self.ov["fondo"], padx=6, pady=3)
         self.fila_capsula.pack(fill="x")
 
-        self.lbl_brand = tk.Label(
-            self.fila_capsula, text="Aquarius ▾", fg=self.ov["texto"], bg=self.ov["fondo"],
-            font=("Segoe UI", 9, "bold"), padx=10, pady=5, cursor="hand2"
-        )
-        self.lbl_brand.pack(side="left")
-
-        self.sep_capsula = tk.Frame(self.fila_capsula, bg=self.ov["borde"], width=1, height=14)
-        self.sep_capsula.pack(side="left", pady=4)
+        # Bloque izquierdo prominente: Contador grande estilo Google Docs + badge "+N hoy"
+        self.frame_cont = tk.Frame(self.fila_capsula, bg=self.ov["fondo"], cursor="hand2")
+        self.frame_cont.pack(side="left", padx=(2, 2))
 
         self.etiqueta = tk.Label(
-            self.fila_capsula, text="…", fg=self.ov["fila"], bg=self.ov["fondo"],
-            font=("Segoe UI", 9), padx=10, pady=5, cursor="hand2"
+            self.frame_cont, text="0 palabras", fg=self.ov["texto"], bg=self.ov["fondo"],
+            font=("Segoe UI", 12, "bold"), padx=4, pady=4, cursor="hand2"
         )
-        self.etiqueta.pack(side="left")
+        self.etiqueta.pack(side="left", padx=(6, 0))
+
+        self.lbl_cont_arr = tk.Label(
+            self.frame_cont, text="▾", fg=self.ov["muted"], bg=self.ov["fondo"],
+            font=("Segoe UI", 9), padx=2, pady=4, cursor="hand2"
+        )
+        self.lbl_cont_arr.pack(side="left", padx=(0, 2))
+
+        self.lbl_hoy = tk.Label(
+            self.frame_cont, text="+0 hoy", fg=self.ov["muted"],
+            bg=self.ov.get("superficie", self.ov["hover"]),
+            highlightthickness=1, highlightbackground=self.ov["borde"],
+            font=("Segoe UI", 8, "bold"), padx=7, pady=1, cursor="hand2"
+        )
+        self.lbl_hoy.pack(side="left", padx=(4, 4), pady=4)
+
+        self.sep_1 = tk.Frame(self.fila_capsula, bg=self.ov["borde"], width=1, height=16)
+        self.sep_1.pack(side="left", pady=5, padx=4)
+
+        # Chip Sprint en vivo (pill)
+        self.btn_sprint = tk.Label(
+            self.fila_capsula, text="▸  Sprint", fg=self.ov["fila"], bg=self.ov["fondo"],
+            font=("Segoe UI", 9, "bold"), padx=9, pady=4, cursor="hand2"
+        )
+        # El chip de Sprint solo se muestra mientras hay un sprint activo (la cápsula
+        # queda estrecha sobre el margen cuando está en reposo); se entra desde el menú
+        # «⋯», el atajo Ctrl+Alt+Shift+S o el botón de la tarjeta.
+
+        # Controles rápidos del sprint: un clic pausa/reanuda, la X cancela.
+        self.btn_sprint_ctl = tk.Label(
+            self.fila_capsula, text="", fg=self.ov["fila"], bg=self.ov["fondo"],
+            font=("Segoe UI", 9, "bold"), padx=5, pady=4, cursor="hand2"
+        )
+        self.btn_sprint_cancel = tk.Label(
+            self.fila_capsula, text="✕", fg=self.ov["muted"], bg=self.ov["fondo"],
+            font=("Segoe UI", 8, "bold"), padx=5, pady=4, cursor="hand2"
+        )
+        self._accion_ctl_sprint = None
+
+        self.sep_2 = tk.Frame(self.fila_capsula, bg=self.ov["borde"], width=1, height=16)
+        self.sep_2.pack(side="left", pady=5, padx=4)
+
+        # Chip Google Docs Sync (pill)
+        self.btn_gdocs = tk.Label(
+            self.fila_capsula, text="○  Docs", fg=self.ov["muted"], bg=self.ov["fondo"],
+            font=("Segoe UI", 9, "bold"), padx=9, pady=4, cursor="hand2"
+        )
+        # Solo se muestra si Google Docs está configurado (si no, ocupa margen sin servir).
+        if ((self.datos or {}).get("gdocs") or {}).get("configurado"):
+            self.btn_gdocs.pack(side="left", padx=1)
+
+        self.sep_capsula = tk.Frame(self.fila_capsula, bg=self.ov["borde"], width=1, height=16)
+        self.sep_capsula.pack(side="left", pady=5, padx=4)
 
         self.btn_tts = tk.Label(
             self.fila_capsula, text="■ Voz", fg="#FFFFFF", bg=self.ov["accent"],
-            font=("Segoe UI", 8, "bold"), padx=7, pady=2, cursor="hand2"
+            font=("Segoe UI", 8, "bold"), padx=8, pady=3, cursor="hand2"
         )
         self.btn_tts.bind("<Button-1>", lambda _e: self.despachar_comando({"accion": "leer_en_voz_toggle"}))
 
-        self.prog_canvas = tk.Canvas(self.barra_wrap, height=3, bg=self.ov["progress_bg"],
-                                     highlightthickness=0, bd=0)
-        self.prog_canvas.pack(fill="x", side="bottom")
+        self.lbl_brand = tk.Label(
+            self.fila_capsula, text="⋯", fg=self.ov["muted"], bg=self.ov["fondo"],
+            font=("Segoe UI", 10, "bold"), padx=8, pady=4, cursor="hand2"
+        )
+        self.lbl_brand.pack(side="left", padx=(0, 2))
 
-        for wg in (self.lbl_brand, self.etiqueta, self.sep_capsula):
-            wg.bind("<Button-1>", lambda _e: self.alternar_menu())
+        # Ocultar al instante (se vuelve a mostrar con Ctrl+Alt+Shift+C).
+        self.btn_ocultar = tk.Label(
+            self.fila_capsula, text="–", fg=self.ov["muted"], bg=self.ov["fondo"],
+            font=("Segoe UI", 10, "bold"), padx=7, pady=4, cursor="hand2"
+        )
+        self.btn_ocultar.pack(side="right", padx=(0, 2))
+
+        self.prog_wrap = tk.Frame(self.barra_wrap, bg=self.ov["fondo"], padx=14, pady=0)
+        self.prog_wrap.pack(fill="x", side="bottom", pady=(0, 3))
+        # width=1: el Canvas pide 378 px por defecto y estiraba la cápsula; con fill="x"
+        # se expande al ancho real de la ventana.
+        self.prog_canvas = tk.Canvas(self.prog_wrap, width=1, height=2, bg=self.ov["progress_bg"],
+                                     highlightthickness=0, bd=0)
+        self.prog_canvas.pack(fill="x")
+
+        for wg in (self.frame_cont, self.etiqueta, self.lbl_cont_arr, self.lbl_hoy):
+            wg.bind("<Button-1>", lambda _e: self.alternar_vista("contador"))
+        for wg in (self.frame_cont, self.etiqueta, self.lbl_cont_arr):
+            wg.bind("<Enter>", lambda _e: self._hover_cont(True))
+            wg.bind("<Leave>", lambda _e: self._hover_cont(False))
+        self.btn_sprint.bind("<Button-1>", lambda _e: self.alternar_vista("sprint"))
+        self.btn_sprint.bind("<Enter>", lambda _e: self.btn_sprint.configure(bg=self.ov["hover"]))
+        self.btn_sprint.bind("<Leave>", lambda _e: self._reaplicar_estilo_sprint())
+        self.btn_sprint_ctl.bind("<Button-1>", lambda _e: self._accion_rapida_sprint())
+        self.btn_sprint_ctl.bind("<Enter>", lambda _e: self.btn_sprint_ctl.configure(bg=self.ov["hover"]))
+        self.btn_sprint_ctl.bind("<Leave>", lambda _e: self._reaplicar_estilo_sprint())
+        self.btn_sprint_cancel.bind("<Button-1>", lambda _e: self.despachar_comando({"accion": "sprint_cancelar"}))
+        self.btn_sprint_cancel.bind("<Enter>", lambda _e: self.btn_sprint_cancel.configure(bg=self.ov.get("warn_soft", self.ov["hover"]), fg=self.ov.get("warn", "#FBBF24")))
+        self.btn_sprint_cancel.bind("<Leave>", lambda _e: self.btn_sprint_cancel.configure(bg=self.ov["fondo"], fg=self.ov["muted"]))
+        self.btn_ocultar.bind("<Button-1>", lambda _e: self.elegir("oculto"))
+        self.btn_ocultar.bind("<Enter>", lambda _e: self.btn_ocultar.configure(bg=self.ov["hover"], fg=self.ov["texto"]))
+        self.btn_ocultar.bind("<Leave>", lambda _e: self.btn_ocultar.configure(bg=self.ov["fondo"], fg=self.ov["muted"]))
+        self.btn_gdocs.bind("<Button-1>", lambda _e: self.alternar_vista("gdocs"))
+        self.btn_gdocs.bind("<Enter>", lambda _e: self.btn_gdocs.configure(bg=self.ov["hover"]))
+        self.btn_gdocs.bind("<Leave>", lambda _e: self._reaplicar_estilo_gdocs())
+        self.lbl_brand.bind("<Button-1>", lambda _e: self.alternar_vista("principal"))
+        self.lbl_brand.bind("<Enter>", lambda _e: self.lbl_brand.configure(bg=self.ov["hover"], fg=self.ov["texto"]))
+        self.lbl_brand.bind("<Leave>", lambda _e: self.lbl_brand.configure(bg=self.ov["fondo"], fg=self.ov["muted"]))
 
         root.update_idletasks()
         self.sin_activate()
@@ -909,30 +1503,159 @@ class Pildora:
             _candidatos_writer(self.pid), self.pid, self.rect_ref)
         return self.hwnd_writer is not None
 
+    def _rect_pagina_actual(self, rc_writer):
+        pg = (self.datos or {}).get("page_geometry")
+        if not isinstance(pg, dict):
+            return None
+        return calcular_rect_pagina_visible(
+            rc_writer, pg.get("view_rect") or [],
+            pg.get("page_width_100mm") or 0,
+            pg.get("visible_width_twips") or 0,
+            pg.get("scroll_x_twips", 0) or 0)
+
+    def _aplicar_ancho_disponible(self, ancho_final):
+        """Aplica la jerarquía visual para el ancho final sin llamar recursivamente a colocar()."""
+        modo_previo = getattr(self, "_modo_ancho", "full")
+        modo = modo_ancho_hud(ancho_final)
+        self._modo_ancho = modo
+        cambio = modo != modo_previo
+
+        sp_activo = bool((self.datos or {}).get("sprint"))
+        if sp_activo:
+            cambio = bool(self._configurar_texto_sprint()) or cambio
+
+        hoy_visible = bool(getattr(self, "toast_texto", "") and time.time() < getattr(self, "toast_hasta", 0.0))
+        if not hoy_visible:
+            try:
+                hoy_visible = int((self.datos or {}).get("palabras_hoy") or 0) > 0
+            except Exception:
+                hoy_visible = False
+        gdocs_cfg = bool(((self.datos or {}).get("gdocs") or {}).get("configurado"))
+        tts_activo = bool((self.datos or {}).get("tts_activo"))
+
+        mostrar_contador = modo != "edge"
+        mostrar_flecha = modo in ("medium", "full")
+        mostrar_hoy = hoy_visible and (modo == "full" or (modo == "medium" and not sp_activo))
+        mostrar_sprint = sp_activo and modo in ("compact", "medium", "full")
+        mostrar_ctl = sp_activo and modo in ("compact", "medium", "full")
+        mostrar_cancel = sp_activo and modo in ("medium", "full")
+        mostrar_gdocs = modo == "full" and gdocs_cfg
+        mostrar_tts = modo == "full" and tts_activo
+        mostrar_brand = (modo in ("edge", "micro", "medium", "full")
+                         or (modo == "compact" and not sp_activo))
+        mostrar_ocultar = modo == "full"
+
+        # Reordenar siempre la fila: pack_forget + pack en orden evita que un widget
+        # reaplicado quede tras el botón de ocultar o que sobrevivan separadores huérfanos.
+        orden_capsula = [
+            (self.frame_cont, {"side": "left", "padx": (2, 2)}, mostrar_contador),
+            (self.sep_1, {"side": "left", "pady": 5, "padx": 4}, modo == "full"),
+            (self.btn_sprint, {"side": "left", "padx": 1}, mostrar_sprint),
+            (self.btn_sprint_ctl, {"side": "left"}, mostrar_ctl),
+            (self.btn_sprint_cancel, {"side": "left", "padx": (0, 2)}, mostrar_cancel),
+            (self.sep_2, {"side": "left", "pady": 5, "padx": 4}, modo == "full"),
+            (self.btn_gdocs, {"side": "left", "padx": 1}, mostrar_gdocs),
+            (self.sep_capsula, {"side": "left", "pady": 5, "padx": 4}, modo == "full"),
+            (self.btn_tts, {"side": "left", "padx": (0, 6)}, mostrar_tts),
+            (self.lbl_brand, {"side": "left", "padx": (0, 2)}, mostrar_brand),
+            (self.btn_ocultar, {"side": "right", "padx": (0, 2)}, mostrar_ocultar),
+        ]
+        for widget, _kw, _mostrar in orden_capsula:
+            try:
+                if widget.winfo_manager():
+                    widget.pack_forget()
+            except Exception:
+                pass
+        for widget, kwargs, mostrar in orden_capsula:
+            if mostrar:
+                try:
+                    widget.pack(**kwargs)
+                except Exception:
+                    pass
+        self._ctl_sprint_visible = bool(mostrar_ctl)
+
+        for widget in (self.etiqueta, self.lbl_cont_arr, self.lbl_hoy):
+            try:
+                if widget.winfo_manager():
+                    widget.pack_forget()
+            except Exception:
+                pass
+        if mostrar_contador:
+            self.etiqueta.pack(side="left", padx=(6, 0))
+            if mostrar_flecha:
+                self.lbl_cont_arr.pack(side="left", padx=(0, 2))
+            if mostrar_hoy:
+                self.lbl_hoy.pack(side="left", padx=(4, 4), pady=4)
+        return cambio
+
     def colocar(self):
+        if getattr(self, "_colocando", False):
+            return
         rc = _rect(self.hwnd_writer)
         if not rc:
             return
-        self.root.update_idletasks()
-        w = max(self.root.winfo_reqwidth(), 220 if not self.menu_abierto else 300)
-        h = self.root.winfo_reqheight()
-        eleva = 26 if (self.datos or {}).get("statusbar") else 6
-        work = _area_trabajo_ventana(self.hwnd_writer)
-        x = rc[0] + 18
-        bottom_lim = min(rc[3], work[3]) if work else rc[3]
-        y = max(rc[1] + 50, bottom_lim - 14 - eleva - h)
-        if work:
-            x = max(work[0] + 6, min(x, work[2] - w - 6))
-            y = max(work[1] + 6, min(y, work[3] - h - 6))
-        self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
+        self._colocando = True
         try:
-            user32.SetWindowPos(
-                wintypes.HWND(self._hwnd_raiz()), wintypes.HWND(-1),
-                0, 0, 0, 0, 0x0002 | 0x0001 | 0x0010,
-            )
-        except Exception:
-            pass
-        self._dibujar_progreso()
+            self.root.update_idletasks()
+            eleva = 30 if (self.datos or {}).get("statusbar") else 10
+            work = _area_trabajo_ventana(self.hwnd_writer)
+            pagina = self._rect_pagina_actual(rc)
+            sp_activo = bool((self.datos or {}).get("sprint"))
+            x = y = w = h = 0
+            confianza = False
+            for _intento in range(3):
+                w_req = self.root.winfo_reqwidth()
+                if self.menu_abierto:
+                    w_req = max(w_req, 300)
+                    h_req = (self.menu_inner.winfo_reqheight()
+                             + self.barra_wrap.winfo_reqheight() + 2)
+                else:
+                    h_req = self.root.winfo_reqheight()
+                ancho_minimo = 240 if (self.menu_abierto or sp_activo) else 160
+                x, y, w, h, confianza = calcular_layout_hud(
+                    rc, pagina, work, w_req, h_req,
+                    getattr(self, "posicion", "izquierda"), ancho_minimo, eleva)
+                if not self._aplicar_ancho_disponible(w):
+                    break
+                self.root.update_idletasks()
+
+            if self.menu_abierto and w < 240 and work:
+                # Popup abierto por el usuario: aunque no haya gutter, conservar un
+                # ancho útil y desplazable sin salir del monitor.
+                wl, _wt, wr, _wb = work
+                w = min(300, max(240, w), max(1, wr - wl - 12))
+                if getattr(self, "posicion", "izquierda") == "derecha":
+                    x = wr - w - 6
+                elif getattr(self, "posicion", "izquierda") == "centro":
+                    x = rc[0] + max(6, ((rc[2] - rc[0]) - w) // 2)
+                else:
+                    x = wl + 6
+                x = max(wl + 6, min(int(x), wr - w - 6))
+                self._aplicar_ancho_disponible(w)
+                confianza = False
+
+            self._layout_confianza = bool(confianza)
+            self.root.geometry("%dx%d+%d+%d" % (w, h, x, y))
+            self.root.update_idletasks()
+            if self.menu_abierto:
+                try:
+                    alto_menu = max(1, int(h) - int(self.barra_wrap.winfo_reqheight()) - 2)
+                    self.menu_canvas.configure(height=alto_menu)
+                    self._actualizar_scroll_menu()
+                except Exception:
+                    pass
+            hwnd_raiz = self._hwnd_raiz()
+            try:
+                user32.SetWindowPos(
+                    wintypes.HWND(hwnd_raiz), wintypes.HWND(-1),
+                    int(x), int(y), int(w), int(h), 0x0010,
+                )
+            except Exception:
+                pass
+            _aplicar_region_redondeada(hwnd_raiz, w, h, radio=(12 if self.menu_abierto else 16))
+            self._dibujar_progreso()
+        finally:
+            self._colocando = False
 
     def _hwnd_raiz(self):
         h = self.root.winfo_id()
@@ -995,55 +1718,266 @@ class Pildora:
         self.root.configure(bg=self.ov["borde"])
         self.cont.configure(bg=self.ov["fondo"])
         self.menu.configure(bg=self.ov["fondo"])
+        if hasattr(self, "menu_inner"):
+            self.menu_inner.configure(bg=self.ov["fondo"])
+        if hasattr(self, "menu_canvas"):
+            self.menu_canvas.configure(bg=self.ov["fondo"])
+        if hasattr(self, "menu_barra"):
+            try:
+                self.menu_barra.configure(troughcolor=self.ov["fondo"], bg=self.ov["superficie"],
+                                         activebackground=self.ov["hover"],
+                                         highlightbackground=self.ov["borde"])
+            except Exception:
+                pass
         self.barra_wrap.configure(bg=self.ov["fondo"])
         self.fila_capsula.configure(bg=self.ov["fondo"])
-        self.lbl_brand.configure(fg=self.ov["texto"], bg=self.ov["fondo"])
+        if hasattr(self, "frame_cont"):
+            self.frame_cont.configure(bg=self.ov["fondo"])
+            self.lbl_cont_arr.configure(fg=self.ov["muted"], bg=self.ov["fondo"])
+            self.lbl_hoy.configure(
+                fg=self.ov.get("progress_fg", self.ov["texto"]),
+                bg=self.ov.get("accent_soft", self.ov["hover"]),
+                highlightbackground=self.ov["borde"],
+            )
+            self.sep_1.configure(bg=self.ov["borde"])
+            self.sep_2.configure(bg=self.ov["borde"])
+        self.lbl_brand.configure(fg=self.ov["muted"], bg=self.ov["fondo"])
         self.sep_capsula.configure(bg=self.ov["borde"])
-        self.etiqueta.configure(fg=self.ov["fila"], bg=self.ov["fondo"])
+        self.etiqueta.configure(fg=self.ov["texto"], bg=self.ov["fondo"])
         self.btn_tts.configure(bg=self.ov["accent"])
+        for _w in (getattr(self, "btn_sprint_ctl", None), getattr(self, "btn_sprint_cancel", None),
+                   getattr(self, "btn_ocultar", None)):
+            if _w is not None:
+                _w.configure(bg=self.ov["fondo"])
+        if hasattr(self, "btn_ocultar"):
+            self.btn_ocultar.configure(fg=self.ov["muted"])
+        if hasattr(self, "prog_wrap"):
+            self.prog_wrap.configure(bg=self.ov["fondo"])
         self.prog_canvas.configure(bg=self.ov["progress_bg"])
         if self.menu_abierto:
             self._poblar_menu(self.subvista)
+        self._actualizar_sprint_chip(forzar=True)
+        self._actualizar_gdocs_chip(forzar=True)
         self._dibujar_progreso()
+
+    def _hover_cont(self, entrando):
+        bg = self.ov["hover"] if entrando else self.ov["fondo"]
+        self.frame_cont.configure(bg=bg)
+        self.etiqueta.configure(bg=bg)
+        self.lbl_cont_arr.configure(bg=bg, fg=self.ov["texto"] if entrando else self.ov["muted"])
+
+    def _estilo_sprint_actual(self):
+        sp = (self.datos or {}).get("sprint")
+        if isinstance(sp, dict) and sp:
+            if sp.get("pausado"):
+                return (self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
+            return (self.ov.get("progress_fg", self.ov["texto"]), self.ov.get("accent_soft", self.ov["hover"]))
+        return (self.ov["fila"], self.ov["fondo"])
+
+    def _reaplicar_estilo_sprint(self):
+        fg, bg = self._estilo_sprint_actual()
+        self.btn_sprint.configure(fg=fg, bg=bg)
+        if hasattr(self, "btn_sprint_ctl"):
+            self.btn_sprint_ctl.configure(fg=fg, bg=bg)
+
+    def _accion_rapida_sprint(self):
+        acc = getattr(self, "_accion_ctl_sprint", None)
+        if acc:
+            self.despachar_comando({"accion": acc})
+
+    def _estilo_gdocs_actual(self):
+        gd = (self.datos or {}).get("gdocs") or {}
+        if not gd or not gd.get("conectado"):
+            return ("○  Docs", self.ov["muted"], self.ov["fondo"])
+        est = str(gd.get("estado") or "")
+        if est == "sincronizando":
+            return ("↻  Docs", self.ov.get("progress_fg", self.ov["texto"]), self.ov.get("accent_soft", self.ov["hover"]))
+        if est == "reconectar":
+            return ("!  Reconectar", self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
+        if est == "pendiente":
+            return ("↓  Docs", self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
+        if est in ("conflicto", "error"):
+            return ("!  Docs", self.ov.get("warn", "#FBBF24"), self.ov.get("warn_soft", self.ov["hover"]))
+        if gd.get("vinculado"):
+            return ("●  Docs ✓", self.ov.get("ok", "#34D399"), self.ov.get("ok_soft", self.ov["hover"]))
+        return ("○  Docs", self.ov["fila"], self.ov["fondo"])
+
+    def _reaplicar_estilo_gdocs(self):
+        txt, fg, bg = self._estilo_gdocs_actual()
+        self.btn_gdocs.configure(text=txt, fg=fg, bg=bg)
+
+    def _cambiar_posicion(self, nueva_pos=None):
+        if nueva_pos is None:
+            i = (POSICIONES_HUD.index(self.posicion) + 1) % len(POSICIONES_HUD) if self.posicion in POSICIONES_HUD else 0
+            nueva_pos = POSICIONES_HUD[i]
+        if nueva_pos in POSICIONES_HUD:
+            self.posicion = nueva_pos
+            if self.ruta_pos:
+                try:
+                    with open(self.ruta_pos, "w", encoding="utf-8") as fp:
+                        fp.write(nueva_pos)
+                except Exception:
+                    pass
+            if self.menu_abierto:
+                self._poblar_menu(self.subvista)
+            self.colocar()
+
+    def _agregar_barra_grafica(self, parent, ratio, fg_col=None):
+        ov = self.ov
+        wrap = tk.Frame(parent, bg=ov["fondo"], padx=14, pady=4)
+        wrap.pack(fill="x")
+        cv = tk.Canvas(wrap, height=6, bg=ov["progress_bg"], highlightthickness=0, bd=0)
+        cv.pack(fill="x")
+        w = 326
+        cv.configure(width=w)
+        r = max(0.0, min(1.0, float(ratio or 0.0)))
+        if r > 0:
+            col = fg_col or (ov.get("ok", "#34D399") if r >= 1.0 else ov["progress_fg"])
+            cv.create_rectangle(0, 0, max(6, int(w * r)), 6, fill=col, outline="")
+
+    def _agregar_pills_horizontales(self, parent, titulo_sec, botones):
+        ov = self.ov
+        tk.Label(parent, text=titulo_sec, fg=ov["muted"], bg=ov["fondo"],
+                 font=("Segoe UI", 7, "bold"), anchor="w", padx=14).pack(fill="x", pady=(6, 3))
+        fila = tk.Frame(parent, bg=ov["fondo"], padx=12)
+        fila.pack(fill="x", pady=(0, 6))
+        for idx, (texto, fn, activo, col_alt) in enumerate(botones):
+            bg0 = (ov.get("accent_soft") if activo else ov.get("superficie", ov["hover"]))
+            fg0 = col_alt or (ov["texto"] if activo else ov["fila"])
+            bd0 = ov["accent"] if activo else ov["borde"]
+            b = tk.Label(fila, text=texto, fg=fg0, bg=bg0,
+                         highlightthickness=1, highlightbackground=bd0,
+                         font=("Segoe UI", 9, "bold" if activo else "normal"),
+                         padx=9, pady=4, cursor="hand2")
+            b.pack(side="left", expand=True, fill="x", padx=(0 if idx == 0 else 4, 0))
+            b.bind("<Button-1>", lambda _e, f=fn: f())
+            b.bind("<Enter>", lambda _e, w=b: w.configure(bg=ov["hover"], highlightbackground=ov.get("progress_fg", ov["accent"])))
+            b.bind("<Leave>", lambda _e, w=b, bb=bg0, bdc=bd0: w.configure(bg=bb, highlightbackground=bdc))
 
     def _dibujar_progreso(self):
         try:
             cv = self.prog_canvas
             cv.delete("all")
-            w = max(120, self.root.winfo_reqwidth() - 2)
-            cv.configure(width=w)
-            pal_ses = int((self.datos or {}).get("palabras_sesion", 0))
-            meta = max(1, int((self.datos or {}).get("meta_sesion", 500)))
-            ratio = min(1.0, max(0.0, pal_ses / float(meta)))
+            # Ancho real de la barra (fill x): fijarlo desde reqwidth realimentaba el
+            # ancho de toda la cápsula y la estiraba de más.
+            w = cv.winfo_width()
+            if w <= 1:
+                w = 180
+            sp = (self.datos or {}).get("sprint")
+            if isinstance(sp, dict) and sp:
+                _txt, ratio, _paus = formatear_chip_sprint(sp)
+                ratio = float(ratio or 0.0)
+                col = self.ov.get("ok", "#34D399") if ratio >= 1.0 else self.ov["progress_fg"]
+            else:
+                pal_ses = int((self.datos or {}).get("palabras_sesion", 0))
+                meta = max(1, int((self.datos or {}).get("meta_sesion", 500)))
+                ratio = min(1.0, max(0.0, pal_ses / float(meta)))
+                col = self.ov["progress_fg"]
             if ratio > 0:
-                cv.create_rectangle(0, 0, max(4, int(w * ratio)), 3, fill=self.ov["progress_fg"], outline="")
+                cv.create_rectangle(0, 0, max(4, int(w * ratio)), 2, fill=col, outline="")
         except Exception:
             pass
 
-    # --- menú desplegable jerárquico Aquarius ▾ -----------------------------
+    # --- menú desplegable jerárquico Acuario ▾ -----------------------------
+    def _al_redimensionar_menu(self, event=None):
+        try:
+            if event is not None and event.width and event.widget is self.menu_canvas:
+                self.menu_canvas.itemconfigure(self._menu_window, width=max(1, int(event.width)))
+        except Exception:
+            pass
+        self._actualizar_scroll_menu()
+
+    def _actualizar_scroll_menu(self):
+        try:
+            ancho = max(1, self.menu_inner.winfo_reqwidth(), self.menu_canvas.winfo_width())
+            alto = max(1, self.menu_inner.winfo_reqheight())
+            self.menu_canvas.configure(scrollregion=(0, 0, ancho, alto))
+        except Exception:
+            pass
+
+    def _al_rueda_menu(self, event):
+        try:
+            if getattr(event, "num", 0) == 4:
+                unidades = -3
+            elif getattr(event, "num", 0) == 5:
+                unidades = 3
+            else:
+                unidades = -int(int(getattr(event, "delta", 0) or 0) / 120)
+            if unidades:
+                self.menu_canvas.yview_scroll(unidades, "units")
+        except Exception:
+            pass
+        return "break"
+
+    def _vincular_rueda_menu(self, widget):
+        try:
+            widget.bind("<MouseWheel>", self._al_rueda_menu, add="+")
+            widget.bind("<Button-4>", self._al_rueda_menu, add="+")
+            widget.bind("<Button-5>", self._al_rueda_menu, add="+")
+            for hijo in widget.winfo_children():
+                self._vincular_rueda_menu(hijo)
+        except Exception:
+            pass
+
     def _clic_raiz(self, event):
         if event.widget in self.filas.values() or event.widget is getattr(self, "fila_sprint", None):
             return
         self.alternar_menu()
 
-    def alternar_menu(self):
-        if self.menu_abierto:
+    def alternar_vista(self, vista):
+        if self.menu_abierto and self.subvista == vista:
             self.menu.pack_forget()
             self.menu_abierto = False
             self.subvista = "principal"
             log("menu:cerrado")
         else:
-            self.subvista = "principal"
-            self._poblar_menu("principal")
-            self.menu.pack(side="top", fill="x")
-            self.menu_abierto = True
-            log("menu:abierto")
+            self.subvista = vista
+            self._poblar_menu(vista)
+            if not self.menu_abierto:
+                self.menu.pack(side="top", fill="x")
+                self.menu_abierto = True
+            log("menu:abierto:" + vista)
         self.colocar()
         self.root.after(10, self._devolver_foco)
 
+    def alternar_menu(self):
+        self.alternar_vista("principal")
+
+    def _agregar_cabecera_menu(self, titulo, subtitulo=""):
+        ov = self.ov
+        sup = ov.get("superficie", ov["fondo"])
+        cab = tk.Frame(self.menu_inner, bg=sup, padx=14, pady=8)
+        cab.pack(fill="x")
+        tk.Label(cab, text=titulo, fg=ov["texto"], bg=sup,
+                 font=("Segoe UI", 10, "bold"), anchor="w").pack(side="left")
+        if subtitulo:
+            tk.Label(cab, text=subtitulo, fg=ov["muted"], bg=sup,
+                     font=("Segoe UI", 8), anchor="e").pack(side="right")
+
+    def _agregar_fila_estadistica(self, etiqueta, valor, clave=None, activo=False):
+        ov = self.ov
+        bg0 = ov.get("accent_soft", ov["hover"]) if activo else ov["fondo"]
+        fila = tk.Frame(self.menu_inner, bg=bg0, cursor="hand2" if clave else "arrow")
+        fila.pack(fill="x", padx=6, pady=2)
+        barra_izq = tk.Frame(fila, bg=ov["accent"] if activo else bg0, width=3)
+        barra_izq.pack(side="left", fill="y", padx=(4, 6), pady=3)
+        lbl = tk.Label(fila, text=etiqueta, fg=ov["texto"] if activo else ov["fila"], bg=bg0,
+                       font=("Segoe UI", 9, "bold" if activo else "normal"), anchor="w", padx=4, pady=5)
+        lbl.pack(side="left", fill="x", expand=True)
+        val_lbl = tk.Label(fila, text=valor, fg=ov["texto"] if activo else ov["fila"], bg=bg0,
+                           font=("Segoe UI", 10, "bold"), anchor="e", padx=10, pady=5)
+        val_lbl.pack(side="right")
+        if clave:
+            widgets = [fila, lbl, val_lbl]
+            for w in widgets:
+                w.bind("<Button-1>", lambda _e, k=clave: self.elegir(k))
+                w.bind("<Enter>", lambda _e, ws=widgets: [x.configure(bg=ov["hover"]) for x in ws])
+                w.bind("<Leave>", lambda _e, ws=widgets, b=bg0: [x.configure(bg=b) for x in ws])
+        return lbl
+
     def _agregar_item_menu(self, texto, cmd_fn, activo=False, swatch=None, sufijo=""):
         ov = self.ov
-        fila = tk.Frame(self.menu, bg=ov["fondo"], cursor="hand2")
+        fila = tk.Frame(self.menu_inner, bg=ov["fondo"], cursor="hand2")
         fila.pack(fill="x")
         widgets = [fila]
         if swatch is not None:
@@ -1085,11 +2019,16 @@ class Pildora:
         return lbl
 
     def _agregar_separador(self):
-        tk.Frame(self.menu, bg=self.ov["borde"], height=1).pack(fill="x", padx=8, pady=3)
+        tk.Frame(self.menu_inner, bg=self.ov["borde"], height=1).pack(fill="x", padx=8, pady=3)
 
     def _poblar_menu(self, vista):
         self.subvista = vista
-        for w in self.menu.winfo_children():
+        fraccion_scroll = 0.0
+        try:
+            fraccion_scroll = float(self.menu_canvas.yview()[0])
+        except Exception:
+            fraccion_scroll = 0.0
+        for w in self.menu_inner.winfo_children():
             if w is not self.fila_sprint:
                 w.destroy()
         self.filas = {}
@@ -1097,7 +2036,93 @@ class Pildora:
         ws_act = d.get("workspace", "word")
         tema_act = d.get("theme", "word_gris_oscuro")
 
-        if vista == "principal":
+        if vista == "contador":
+            self._agregar_cabecera_menu("Recuento de palabras", "clic para fijar")
+            self._agregar_separador()
+            pal_v = fmt_num(d.get("palabras", 0))
+            car_v = fmt_num(d.get("caracteres", 0))
+            sin_raw = d.get("sin_espacios")
+            sin_v = fmt_num(sin_raw) if sin_raw is not None else "…"
+            pag_v = fmt_num(d.get("paginas", 0))
+            self.filas["paginas"] = self._agregar_fila_estadistica("Páginas", pag_v, "paginas", self.metrica == "paginas")
+            self.filas["palabras"] = self._agregar_fila_estadistica("Palabras", pal_v, "palabras", self.metrica == "palabras")
+            self.filas["caracteres"] = self._agregar_fila_estadistica("Caracteres", car_v, "caracteres", self.metrica == "caracteres")
+            self.filas["sin_espacios"] = self._agregar_fila_estadistica("Caracteres sin espacios", sin_v, "sin_espacios", self.metrica == "sin_espacios")
+            if d.get("sel_palabras"):
+                self._agregar_separador()
+                self._agregar_fila_estadistica("Selección actual", "%s pal. · %s car." % (fmt_num(d["sel_palabras"]), fmt_num(d.get("sel_caracteres", 0))))
+            self._agregar_separador()
+            self._agregar_fila_estadistica("Tiempo de lectura", formatear_tiempo_lectura(d.get("palabras", 0)))
+            pal_hoy = int(d.get("palabras_hoy") or 0)
+            meta_ses = max(1, int(d.get("meta_sesion") or 500))
+            pct_hoy = min(999, int(round((pal_hoy * 100.0) / meta_ses)))
+            self._agregar_fila_estadistica("Hoy / Meta diaria", "+%s / %s (%d %%)" % (fmt_num(pal_hoy), fmt_num(meta_ses), pct_hoy))
+            self._agregar_barra_grafica(self.menu_inner, pal_hoy / float(meta_ses))
+            self._agregar_pills_horizontales(
+                self.menu_inner,
+                "POSICIÓN DE LA CÁPSULA",
+                [(POSICIONES_ETIQUETAS[p], lambda np=p: self._cambiar_posicion(np), self.posicion == p, None)
+                 for p in POSICIONES_HUD],
+            )
+            self._agregar_separador()
+            self.filas["oculto"] = self._agregar_item_menu("Ocultar cápsula flotante", lambda: self.elegir("oculto"), sufijo="Ctrl+Alt+Shift+C")
+
+        elif vista == "sprint":
+            sp = d.get("sprint")
+            if isinstance(sp, dict) and sp:
+                txt_sp, ratio_sp, paus = formatear_chip_sprint(sp)
+                self._agregar_cabecera_menu("Sprint en curso", "En pausa" if paus else "Activo")
+                self._agregar_separador()
+                self._agregar_fila_estadistica("Progreso", txt_sp, activo=True)
+                self._agregar_barra_grafica(self.menu_inner, ratio_sp)
+                self._agregar_pills_horizontales(self.menu_inner, "CONTROLES", [
+                    ("▶ Reanudar" if paus else "⏸ Pausar", lambda: self._accion_menu({"accion": "sprint_pausar"}), False, None),
+                    ("✓ Terminar", lambda: self._accion_menu({"accion": "sprint_terminar"}), True, None),
+                    ("✕ Cancelar", lambda: self._accion_menu({"accion": "sprint_cancelar"}), False, self.ov.get("warn", "#FBBF24")),
+                ])
+            else:
+                self._agregar_cabecera_menu("Sprint de escritura", "1 clic, sin cortes")
+                self._agregar_separador()
+                self._agregar_pills_horizontales(self.menu_inner, "POR TIEMPO", [
+                    (f"{m}m", lambda mm=m: self._accion_menu({"accion": "sprint_iniciar", "meta_min": mm, "meta_palabras": 0}), m == 25, None)
+                    for m in (10, 15, 25, 45)
+                ])
+                self._agregar_pills_horizontales(self.menu_inner, "POR PALABRAS", [
+                    (fmt_num(p), lambda pp=p: self._accion_menu({"accion": "sprint_iniciar", "meta_min": 0, "meta_palabras": pp}), False, None)
+                    for p in (250, 500, 1000)
+                ])
+                self._agregar_separador()
+                self._agregar_item_menu("⚙ Personalizado (min o pal.)…", self.abrir_dialogo_sprint, activo=True, sufijo="Enter")
+            self._agregar_separador()
+            self._agregar_item_menu("Estadísticas y racha de sprints…", lambda: self._accion_menu({"accion": "sprint_estadisticas"}))
+            self._agregar_item_menu("Abrir panel de estadísticas (Calc)", lambda: self._accion_menu({"accion": "sprint_panel_calc"}))
+
+        elif vista == "gdocs":
+            gd = d.get("gdocs") or {}
+            cuenta = gd.get("email") if gd.get("conectado") else ("OAuth listo" if gd.get("configurado") else "Sin conectar")
+            self._agregar_cabecera_menu("Google Docs Sync", cuenta or "")
+            self._agregar_separador()
+            if gd.get("vinculado"):
+                ult = (gd.get("last_sync_iso") or "pendiente")[:16].replace("T", " ")
+                self._agregar_item_menu(f"Doc: {gd.get('doc_title') or gd.get('doc_id')}",
+                                        lambda: self._accion_menu({"accion": "gdocs_abrir_web"}), sufijo=ult)
+                self._agregar_item_menu("↻ Sincronizar ahora", lambda: self._accion_menu({"accion": "gdocs_sincronizar_ahora"}),
+                                        activo=True, sufijo="Ctrl+Alt+Shift+G")
+                auto_on = bool(gd.get("auto_sync_on_save", True))
+                self._agregar_item_menu(
+                    "Auto-sync al guardar (Ctrl+G): " + ("Activado" if auto_on else "Pausado"),
+                    lambda v=(not auto_on): self._accion_menu({"accion": "gdocs_toggle_autosync", "valor": v}),
+                    activo=auto_on,
+                )
+                self._agregar_item_menu("↗ Abrir en Google Docs (navegador)", lambda: self._accion_menu({"accion": "gdocs_abrir_web"}))
+            else:
+                self._agregar_item_menu("＋ Crear Google Doc y vincular este archivo",
+                                        lambda: self._accion_menu({"accion": "gdocs_vincular_nuevo"}), activo=True)
+            self._agregar_separador()
+            self._agregar_item_menu("⚙ Gestor / Vincular o abrir desde Google Docs…",
+                                    lambda: self._accion_menu({"accion": "gdocs_abrir_gestor"}))
+
+        elif vista == "principal":
             ws_lbl = dict(ESPACIOS_ETIQUETAS).get(ws_act, ws_act)
             self._agregar_item_menu(f"Espacio: {ws_lbl}", lambda: self._cambiar_vista("espacios"), sufijo="▸")
             et = _cargar_estudio()
@@ -1121,12 +2146,19 @@ class Pildora:
                 "Detener lectura en voz" if d.get("tts_activo") else "Leer en voz alta (Play/Stop)",
                 lambda: self._accion_menu({"accion": "leer_en_voz_toggle"}),
             )
-            self._agregar_item_menu("Sprint de escritura", lambda: self._accion_menu({"accion": "sprint_toggle"}))
+            self._agregar_item_menu("Sprint de escritura", lambda: self._cambiar_vista("sprint"), sufijo="▸")
+            self._agregar_item_menu("Google Docs Sync…", lambda: self._cambiar_vista("gdocs"), sufijo="▸")
             self._agregar_item_menu("Guardar snapshot y diff", lambda: self._accion_menu({"accion": "guardar_snapshot", "abrir_diff": True}))
             self._agregar_item_menu("Exportar limpio (AO3 / MD / DOCX)", lambda: self._cambiar_vista("exportar"), sufijo="▸")
             self._agregar_separador()
             self._agregar_item_menu("Paleta de comandos", self.abrir_paleta, sufijo="Ctrl+Alt+A")
-            self._agregar_item_menu("Métricas del contador", lambda: self._cambiar_vista("metricas"), sufijo="▸")
+            self._agregar_item_menu("Estadísticas del contador", lambda: self._cambiar_vista("contador"), sufijo="▸")
+            self._agregar_item_menu(
+                "Posición cápsula: %s" % POSICIONES_ETIQUETAS.get(getattr(self, "posicion", "izquierda"), "Izquierda"),
+                lambda: self._cambiar_posicion(),
+                sufijo="↻",
+            )
+            self.filas["oculto"] = self._agregar_item_menu("Ocultar HUD", lambda: self.elegir("oculto"))
 
         elif vista == "espacios":
             self._agregar_item_menu("← Volver", lambda: self._cambiar_vista("principal"))
@@ -1173,13 +2205,21 @@ class Pildora:
                 self.filas[clave] = lbl
             sp = d.get("sprint")
             if sp:
-                if sp.get("meta_palabras"):
-                    self.fila_sprint.configure(text="Sprint: +%d / %d pal." % (sp["ganadas"], sp["meta_palabras"]))
-                else:
-                    self.fila_sprint.configure(text="Sprint: +%d pal." % sp["ganadas"])
+                txt_sp, _r_sp, _p = formatear_chip_sprint(sp)
+                self.fila_sprint.configure(text=txt_sp)
                 self.fila_sprint.pack(fill="x")
             self._agregar_separador()
             self.filas["oculto"] = self._agregar_item_menu("Ocultar HUD", lambda: self.elegir("oculto"))
+
+        try:
+            self._vincular_rueda_menu(self.menu_inner)
+            self.root.update_idletasks()
+            self.menu_canvas.configure(height=max(1, self.menu_inner.winfo_reqheight()))
+            self._actualizar_scroll_menu()
+            if fraccion_scroll > 0:
+                self.menu_canvas.yview_moveto(max(0.0, min(1.0, fraccion_scroll)))
+        except Exception:
+            pass
 
     def _cambiar_vista(self, vista):
         self._poblar_menu(vista)
@@ -1214,17 +2254,23 @@ class Pildora:
                 self.paleta = None
         self.paleta = PaletaComandos(self)
 
+    def abrir_dialogo_sprint(self):
+        if self.menu_abierto:
+            self.alternar_menu()
+        if self.paleta is not None:
+            try:
+                self.paleta.cerrar()
+            except Exception:
+                self.paleta = None
+        self.paleta = DialogoSprintPersonalizado(self)
+
     def marcar_fila_actual(self):
         for clave, fila in self.filas.items():
             fila.configure(fg=self.ov["texto"] if clave == self.metrica else self.ov["fila"])
 
     def elegir(self, clave):
         if clave == "oculto":
-            try:
-                with open(self.ruta_metrica, "w", encoding="utf-8") as f:
-                    f.write("oculto")
-            except Exception:
-                pass
+            self.despachar_comando({"accion": "ocultar_hud"})
             log("oculto_por_usuario")
             self.cerrar()
             return
@@ -1258,27 +2304,145 @@ class Pildora:
         return ("%s de %s palabras" % (fmt_num(s), fmt_num(n)) if s
                 else "%s %s" % (fmt_num(n), plural(n, "palabra", "palabras")))
 
+    def _texto_sprint_actual(self, sp):
+        if not sp:
+            return "▸  Sprint"
+        if getattr(self, "_modo_ancho", "full") in ("micro", "compact", "medium"):
+            return formatear_chip_sprint_compacto(sp)
+        txt_raw, _ratio, paus = formatear_chip_sprint(sp)
+        if paus:
+            return "⏸  " + txt_raw.lstrip("⏸ ").strip()
+        return "●  " + txt_raw.lstrip("⏱🎯 ").strip()
+
+    def _configurar_texto_sprint(self, forzar=False):
+        btn_sp = getattr(self, "btn_sprint", None)
+        if btn_sp is None or not self.datos:
+            return False
+        sp = self.datos.get("sprint")
+        txt_sp = self._texto_sprint_actual(sp)
+        fg, bg = self._estilo_sprint_actual()
+        txt_ctl, accion_ctl, _cancelar = controles_sprint(sp)
+        self._accion_ctl_sprint = accion_ctl
+        cambiado = bool(forzar or txt_sp != getattr(self, "ultimo_sprint_texto", None))
+        if cambiado:
+            self.ultimo_sprint_texto = txt_sp
+            btn_sp.configure(text=txt_sp, fg=fg, bg=bg)
+        ctl = getattr(self, "btn_sprint_ctl", None)
+        if ctl is not None and txt_ctl:
+            if cambiado or ctl.cget("text") != txt_ctl:
+                ctl.configure(text=txt_ctl, fg=fg, bg=bg)
+                cambiado = True
+        return cambiado
+
+    def _actualizar_sprint_chip(self, forzar=False):
+        btn_sp = getattr(self, "btn_sprint", None)
+        if btn_sp is None or not self.datos:
+            return
+        sp = self.datos.get("sprint")
+        # Empaquetado inmediato sin ancla "before": un separador oculto por el modo
+        # compacto hacia que pack(before=...) lanzara TclError y abortara el tick.
+        # El orden final lo normaliza _aplicar_ancho_disponible() en colocar().
+        modo = getattr(self, "_modo_ancho", "full")
+        # Con sprint activo se empaqueta aunque el modo previo sea micro: si no,
+        # req_w nunca crece y colocar() no sale del modo compacto.
+        if sp and modo != "edge":
+            if not btn_sp.winfo_manager():
+                btn_sp.pack(side="left", padx=1)
+        elif btn_sp.winfo_manager():
+            btn_sp.pack_forget()
+        txt_ctl, _accion_ctl, _cancelar = controles_sprint(sp)
+        ctl = getattr(self, "btn_sprint_ctl", None)
+        if ctl is not None:
+            if txt_ctl and modo != "edge":
+                if not ctl.winfo_manager():
+                    ctl.pack(side="left")
+                if modo in ("medium", "full") and not self.btn_sprint_cancel.winfo_manager():
+                    self.btn_sprint_cancel.pack(side="left", padx=(0, 2))
+                self._ctl_sprint_visible = True
+            elif ctl.winfo_manager():
+                ctl.pack_forget()
+                if self.btn_sprint_cancel.winfo_manager():
+                    self.btn_sprint_cancel.pack_forget()
+                self._ctl_sprint_visible = False
+        if self._configurar_texto_sprint(forzar=forzar):
+            if not getattr(self, "_colocando", False):
+                self.colocar()
+        elif sp:
+            self._dibujar_progreso()
+
+    def _actualizar_gdocs_chip(self, forzar=False):
+        btn_gd = getattr(self, "btn_gdocs", None)
+        if btn_gd is None or not self.datos:
+            return
+        if (self.datos.get("gdocs") or {}).get("configurado") and getattr(self, "_modo_ancho", "full") == "full":
+            if not btn_gd.winfo_manager():
+                btn_gd.pack(side="left", padx=1)
+        elif btn_gd.winfo_manager():
+            btn_gd.pack_forget()
+        txt_gd, fg, bg = self._estilo_gdocs_actual()
+        if forzar or txt_gd != getattr(self, "ultimo_gdocs_texto", None) or btn_gd.cget("fg") != fg or btn_gd.cget("bg") != bg:
+            self.ultimo_gdocs_texto = txt_gd
+            btn_gd.configure(text=txt_gd, fg=fg, bg=bg)
+            if not getattr(self, "_colocando", False):
+                self.colocar()
+
     def refrescar_texto(self):
         if not self.datos:
             return
+        base = self.formato(self.datos)
+        hoy = self.datos.get("palabras_hoy")
         if getattr(self, "toast_texto", "") and time.time() < getattr(self, "toast_hasta", 0.0):
-            txt = self.toast_texto
+            hoy_txt = self.toast_texto
+            hoy_fg = self.ov.get("ok", self.ov["texto"])
+            hoy_bg = self.ov.get("ok_soft", self.ov["hover"])
         else:
             self.toast_texto = ""
-            base = self.formato(self.datos)
-            txt = formatear_capsula_hud(self.datos, getattr(self, "metrica", "palabras"), base)
+            # Sin avance hoy el badge no aporta y roba margen: se oculta.
+            hoy_txt = ("+%s" % fmt_num(hoy)) if hoy else ""
+            if hoy and int(hoy) > 0:
+                hoy_fg = self.ov.get("progress_fg", self.ov["texto"])
+                hoy_bg = self.ov.get("accent_soft", self.ov["hover"])
+            else:
+                hoy_fg = self.ov["muted"]
+                hoy_bg = self.ov.get("superficie", self.ov["hover"])
+
         btn_tts = getattr(self, "btn_tts", None)
         if btn_tts is not None:
             if self.datos.get("tts_activo"):
                 if not btn_tts.winfo_ismapped():
-                    btn_tts.pack(side="left", padx=(0, 8))
+                    btn_tts.pack(side="left", padx=(0, 6))
             else:
                 if btn_tts.winfo_ismapped():
                     btn_tts.pack_forget()
-        if txt != self.ultimo_texto:
-            self.ultimo_texto = txt
-            self.etiqueta.configure(text=txt)
-            log("label:%s" % txt)
+
+        cambio = False
+        if base != self.ultimo_texto:
+            self.ultimo_texto = base
+            self.etiqueta.configure(text=base)
+            log("label:%s" % base)
+            cambio = True
+        if hasattr(self, "lbl_hoy"):
+            if hoy_txt:
+                if not self.lbl_hoy.winfo_ismapped():
+                    self.lbl_hoy.pack(side="left", padx=(4, 4), pady=4)
+                if hoy_txt != getattr(self, "ultimo_hoy_texto", None) or self.lbl_hoy.cget("fg") != hoy_fg or self.lbl_hoy.cget("bg") != hoy_bg:
+                    self.ultimo_hoy_texto = hoy_txt
+                    self.lbl_hoy.configure(text=hoy_txt, fg=hoy_fg, bg=hoy_bg)
+                    cambio = True
+            else:
+                if self.lbl_hoy.winfo_ismapped():
+                    self.lbl_hoy.pack_forget()
+                    self.ultimo_hoy_texto = ""
+                    cambio = True
+
+        self._actualizar_sprint_chip()
+        self._actualizar_gdocs_chip()
+        if self.menu_abierto and self.subvista == "contador" and time.time() - getattr(self, "_ultimo_contador_refresh", 0.0) >= 0.4:
+            self._ultimo_contador_refresh = time.time()
+            self._poblar_menu("contador")
+            cambio = True
+
+        if cambio:
             self.colocar()
         elif hasattr(self, "prog_canvas"):
             self._dibujar_progreso()
@@ -1306,6 +2470,19 @@ class Pildora:
             self.ultimo_palette_nonce = pn
             if pn > 0 and hasattr(self, "root"):
                 self.abrir_paleta()
+        rn = int(datos.get("retarget_nonce", 0))
+        if rn > getattr(self, "ultimo_retarget_nonce", 0):
+            self.ultimo_retarget_nonce = rn
+            dr = datos.get("doc_rect")
+            if isinstance(dr, (list, tuple)) and len(dr) == 4:
+                try:
+                    ref = tuple(int(x) for x in dr)
+                    nuevo_hw, _ = adquirir_writer(_candidatos_writer(self.pid), self.pid, ref)
+                    if nuevo_hw and nuevo_hw != self.hwnd_writer:
+                        self.hwnd_writer = nuevo_hw
+                        self.rect_writer = None
+                except Exception:
+                    pass
         self.refrescar_texto()
 
     def _leer_respuesta(self):
@@ -1321,7 +2498,7 @@ class Pildora:
             msg = str(resp.get("mensaje") or "").strip()
             if msg:
                 self.toast_texto = msg[:44] + ("…" if len(msg) > 44 else "")
-                self.toast_hasta = time.time() + 2.6
+                self.toast_hasta = time.time() + 3.2
                 self.refrescar_texto()
         except Exception:
             pass
@@ -1388,7 +2565,11 @@ class Pildora:
                     self.colocar()
                 self.leer_datos()
                 self._leer_respuesta()
-                if self.toast_texto and time.time() >= self.toast_hasta:
+                ahora = time.time()
+                if (self.datos or {}).get("sprint") and (ahora - getattr(self, "_ultimo_sprint_tick", 0.0)) >= 0.45:
+                    self._ultimo_sprint_tick = ahora
+                    self._actualizar_sprint_chip()
+                if self.toast_texto and ahora >= self.toast_hasta:
                     self.refrescar_texto()
             else:
                 if self.visible_estado is not False:

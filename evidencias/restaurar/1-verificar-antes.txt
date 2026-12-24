@@ -1,8 +1,8 @@
 Perfil: file:///D:/temp/lo-pruebas/perfil-restaurar (D:\temp\lo-pruebas\perfil-restaurar\user) | Gate: D:\Claude\libreoffice-dark-castle\datos\gate.json
 PASS     V02  registrymodifications.xcu es XML valido
-PASS     V01  LibreOffice 26.2.7.2
-PASS     V03  Tema Dark Castle activo (esquema, apariencia, iconos)
-PASS     V04  Plantilla por defecto de Writer = Dark Castle.ott y existe
+PASS     V01  LibreOffice 26.8.3.1
+PASS     V03  Espacio word + tema Aquarius Word Gris Oscuro activos (esquema, apariencia, iconos, ToolbarMode)
+PASS     V04  Plantilla por defecto de Writer = AQUARIUS.ott y existe
 PASS     V10  AutoSave/Enabled = True
 PASS     V11  AutoSave/TimeIntervall = 2
 PASS     V12  AutoSave/UserAutoSaveEnabled = True
@@ -17,6 +17,8 @@ PASS     V20  Export/ViewPDFAfterExport = True
 PASS     V21  Display/TextBoundaries = False
 PASS     V22  Display/ShowOutlineContentVisibilityButton = True
 PASS     V26  Window/SmoothScroll = True
+PASS     V28  Window/ShowRulers = False
+PASS     V89  Window/HorizontalRuler = False
 PASS     V27  Export/CharBackgroundToHighlighting = True
 PASS     V23  AutoCorrect/ReplaceDoubleQuote = True
 PASS     V24  AutoCorrect/DoubleQuoteAtStart = 171
@@ -40,14 +42,25 @@ PASS     V44  Ctrl+Alt+- -> InsertarRaya
 PASS     V46  Ctrl+Alt+Shift+D -> NormalizarTipografia
 PASS     V47  Ctrl+Alt+Shift+A -> AnalizarProsa
 PASS     V48  Ctrl+Alt+Shift+E -> InsertarSeparadorEscena
-PASS     V45  Menu Escritura completo y barra Escritura
-PASS     V81  motor_escritura.py instalado coincide con el fuente (v3.1)
+PASS     V49  Ctrl+Alt+Shift+C -> AlternarContador
+PASS     V54  Ctrl+Alt+A -> AbrirPaletaComandos
+PASS     V55  Ctrl+Alt+Shift+G -> SincronizarGoogleDocs
+PASS     V45  Menu Escritura completo (espacio word)
+PASS     V81  Motor (pythonpath), puente motor_escritura.py y aquarius_eventos.py coinciden con el fuente
+PASS     V95  Caché .pyc del motor y sus módulos al día (hash del fuente)
 PASS     V83  Escritura.bas instalada: lista_tipografias, SoloDigitos, ayuda en dos partes
 PASS     V50  Plantilla Trabajo académico APA 7.ott en user\template
 PASS     V52  Plantilla Manuscrito literario.ott en user\template
 PASS     V53  Plantilla Escrito judicial.ott en user\template
-PASS     V51  Dark Castle.ott tiene el estilo 'Separador de escena' (T3.2, P2)
+PASS     V51  AQUARIUS.ott tiene el estilo 'Separador de escena' (T3.2, P2)
 PASS     V84  Contenido .ott: interlineado 150%, sin estilos ajenos ni textos fijos
+PASS     V85  Caches .pack de las plantillas presentes (incl. AQUARIUS.ott)
+PASS     V86  Autotextos de escritura (finsep/notasesc/findoc) en mytexts
+PASS     V87  contador_overlay.py instalado coincide con el fuente
+PASS     V90  Modulos Powerhouse y manifiestos instalados coinciden con el fuente
+PASS     V94  ApplicationEvents/Bindings conectados a HUD y Google Docs Sync
+PASS     V91  XCU: esquema activo Aquarius Word Gris Oscuro == JSON y AQUARIUS preservado
+PASS     V92  Estilos de AQUARIUS.ott == template_styles del JSON (H1/H2/enfasis/enlace/nota, Segoe UI 12)
 PASS     V60  Ortografia es-PE y sinonimos
 PASS     V61  Nombres propios aprobados validos
 PASS     V62  Tildes aprobadas en acor_es-PE.dat
@@ -56,4 +69,4 @@ OMITIDO  V64  LanguageTool configurado  -> G6 = a
 PASS     V70  Contraste WCAG sin pares bajos (contraste.py)
 OMITIDO  V71  Dialogos de LibreOffice (oscuros)  -> G10 sin respuesta o no
 PASS     V80  evidencias\fidelidad-obsidian.md existe
-Resumen: 55 PASS, 0 FAIL, 2 OMITIDO, 0 AVISO
+Resumen: 68 PASS, 0 FAIL, 2 OMITIDO, 0 AVISO

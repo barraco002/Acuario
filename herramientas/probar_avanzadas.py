@@ -96,6 +96,33 @@ def main():
     m = lambda nombre, *args: lo.ejecutar_macro(ctx, nombre, args)  # noqa: E731
 
     with lo.Sesion(a.perfil, a.pipe) as ctx:
+        # ---------------- A60: arranque liviano (va primero: con el proceso recién abierto) ----------------
+        # Un documento oculto dispara OnViewCreated -> aquarius_eventos.py, que debe salir sin
+        # cargar el motor; la primera llamada a motor_escritura.py (puente) lo carga desde
+        # Scripts\python\pythonpath con el .pyc del instalador.
+        det60 = {}
+        ok60 = False
+        try:
+            prov60 = lo.servicio(ctx, "com.sun.star.script.provider.MasterScriptProviderFactory").createScriptProvider("")
+            cargado60 = lambda: prov60.getScript(  # noqa: E731
+                "vnd.sun.star.script:aquarius_eventos.py$motor_cargado?language=Python&location=user").invoke((), (), ())[0]
+            doc60 = lo.abrir_oculto(ctx, "private:factory/swriter")
+            try:
+                det60["tras_doc_oculto"] = cargado60()
+            finally:
+                doc60.close(True)
+            ruta60 = py_user(ctx, "ruta_modulo_motor")
+            det60["ruta"] = ruta60
+            det60["tras_llamada"] = cargado60()
+            ok60 = (det60["tras_doc_oculto"] is False and det60["tras_llamada"] is True
+                    and str(ruta60).lower().endswith("\\scripts\\python\\pythonpath\\motor_escritura.py")
+                    and os.path.exists(os.path.join(os.path.dirname(ruta60), "__pycache__",
+                                                    "motor_escritura.cpython-%d%d.pyc" % sys.version_info[:2])))
+        except Exception as e60:
+            det60["excepcion"] = repr(e60)[:160]
+        res(ok60, "A60", "Arranque liviano: un documento oculto no carga el motor; el motor sale de pythonpath con su .pyc",
+            det60)
+
         # ---------------- A01: Puente Obsidian de alta fidelidad + idempotencia ----------------
         nota_orig = os.path.join(TMP_DIR, "nota_obsidian_completa.md")
         md_entrada = (
@@ -1321,10 +1348,10 @@ def main():
                 elif _x36 in _diarias36 and _occ36[0][0] != ():
                     _mal36.append("%s no es directa (ruta=%r)" % (_x36, _occ36[0][0]))
             _lab36 = [lb36 for (_r36, i36, lb36) in _hojas36 if "Escritura.Escritura.VerificarRepararUI?" in i36]
-            if _lab36 != ["~Verificar / Reparar UI AQUARIUS…"]:
+            if _lab36 != ["~Verificar / Reparar UI ACUARIO…"]:
                 _mal36.append("etiqueta VerificarRepararUI=%r" % (_lab36,))
             res(_pop36 is not None and not _mal36,
-                "A36", "Menu Escritura agrupado: 10 requeridas x1 en el arbol, 6 diarias directas, Verificar/Reparar UI AQUARIUS",
+                "A36", "Menu Escritura agrupado: 10 requeridas x1 en el arbol, 6 diarias directas, Verificar/Reparar UI ACUARIO",
                 "mal=%r popup=%s" % (_mal36, _pop36 is not None))
         except Exception as e36:
             res(False, "A36", "Menu Escritura agrupado (menubar.xml)", repr(e36)[:160])
@@ -1696,6 +1723,271 @@ def main():
                 doc50.close(True)
             except Exception:
                 pass
+
+        # ---------------- A56: conteo real en espanol y +N hoy (F2) ----------------
+        import json as _json56
+        import time as _t56
+        doc56 = lo.abrir_oculto(ctx, "private:factory/swriter")
+        tmp56 = os.path.join(TMP_DIR, "f2-conteo")
+        os.makedirs(tmp56, exist_ok=True)
+        ruta_json56 = os.path.join(tmp56, "contador-metricas.json")
+        ruta_met56 = os.path.join(tmp56, "contador-metrica.txt")
+        ruta_hoy56 = os.path.join(tmp56, "progreso-hoy.json")
+        for _r56 in (ruta_json56, ruta_hoy56):
+            try:
+                os.remove(_r56)
+            except OSError:
+                pass
+        with open(ruta_met56, "w", encoding="utf-8") as f56:
+            f56.write("palabras")
+
+        def _leer_crudo56():
+            try:
+                with open(ruta_json56, encoding="utf-8") as f:
+                    return _json56.load(f)
+            except (OSError, ValueError):
+                return {}
+
+        def _leer56(cumple=None, ts_previo=None, limite=4.0):
+            # Espera por condición, no por reloj: el trailing-edge del contador emite
+            # a +0.45 s y luego hace UNO + E/S de progreso (30–150 ms medidos, más
+            # bajo la carga de la suite). Un sleep fijo de 0.55 s dejaba <=100 ms de
+            # margen y A56 fallaba de forma intermitente leyendo la emisión anterior.
+            # Se exige una emisión NUEVA (ts mayor) que cumpla el predicado; si no
+            # llega en `limite`, se devuelve la última lectura para que el caso falle
+            # con su valor real.
+            fin = _t56.time() + limite
+            d = {}
+            while True:
+                d = _leer_crudo56()
+                nueva = ts_previo is None or int(d.get("ts", 0) or 0) > ts_previo
+                if d and nueva and (cumple is None or cumple(d)):
+                    return d
+                if _t56.time() >= fin:
+                    return d
+                _t56.sleep(0.05)
+
+        def _caso56(texto, seleccionar_todo=False, cumple=None):
+            ts_previo = int(_leer_crudo56().get("ts", 0) or 0)
+            doc56.Text.setString(texto)
+            if seleccionar_todo:
+                vc = doc56.CurrentController.getViewCursor()
+                vc.gotoStart(False)
+                vc.gotoEnd(True)
+            return _leer56(cumple, ts_previo)
+
+        ok56 = True
+        det56 = []
+        r_ini56 = None
+        try:
+            # Texto previo ANTES de arrancar el contador: no debe sumarse a hoy.
+            doc56.Text.setString("palabras que ya estaban antes de abrir el contador")
+            r_ini56 = py_user(ctx, "iniciar_contador", doc56, ruta_json56, ruta_met56, False)
+            d56 = _leer56(lambda d: "palabras_hoy" in d)
+            ok56 = ok56 and d56.get("palabras_hoy") == 0
+            det56.append(("previo", d56.get("palabras_hoy")))
+
+            casos56 = [
+                ("vacio", "", False, 0, 0),
+                ("tildes", "canción niño árbol pingüino", False, 4, 0),
+                ("comillas", 'dijo "hola mundo" y se fue', False, 6, 0),
+                ("guiones", "bien-estar ex-alumno -- raya", False, 4, 0),
+                ("saltos", "uno\n\n\ntres\ncuatro", False, 3, 0),
+                ("pegado", " ".join(["palabra%d" % i for i in range(1000)]), False, 1000, 0),
+                ("seleccion", "uno dos tres cuatro", True, 4, 4),
+            ]
+            for nombre, txt, sel_todo, esp_pal, esp_sel in casos56:
+                # Los esperados de casos consecutivos difieren, así que una emisión
+                # vieja nunca satisface el predicado del caso siguiente.
+                d = _caso56(txt, sel_todo, lambda d, p=esp_pal, s=esp_sel:
+                            d.get("palabras") == p and d.get("sel_palabras", 0) == s)
+                if d.get("palabras") != esp_pal or d.get("sel_palabras", 0) != esp_sel:
+                    ok56 = False
+                    det56.append((nombre, d.get("palabras"), d.get("sel_palabras")))
+            # Borrar todo no deja negativos; luego texto nuevo suma.
+            d56b = _caso56("", cumple=lambda d: d.get("palabras") == 0)
+            ok56 = ok56 and d56b.get("palabras") == 0 and d56b.get("palabras_hoy", -1) >= 0
+            d56c = _caso56("cinco palabras nuevas para hoy", cumple=lambda d: d.get("palabras") == 5)
+            hoy_final = d56c.get("palabras_hoy")
+            ok56 = ok56 and hoy_final == 5
+            py_user(ctx, "detener_contador")
+            # Reabrir el contador: el acumulado del dia persiste y el texto existente no se suma.
+            doc56.Text.setString("texto existente al reabrir")
+            ts_reabrir56 = int(_leer_crudo56().get("ts", 0) or 0)
+            py_user(ctx, "iniciar_contador", doc56, ruta_json56, ruta_met56, False)
+            d56d = _leer56(lambda d: d.get("palabras") == 4, ts_reabrir56)
+            ok56 = ok56 and d56d.get("palabras_hoy") == hoy_final
+            det56.append(("tras_reabrir", hoy_final, d56d.get("palabras_hoy")))
+        finally:
+            py_user(ctx, "detener_contador")
+            doc56.close(True)
+        res(ok56 and r_ini56 == "OK", "A56",
+            "Conteo real: vacio/tildes/comillas/guiones/saltos/pegado/seleccion y +N hoy persistente, sin negativos ni texto previo",
+            det56)
+
+        # ---------------- A57: delta pendiente no cambia de documento al retarget ----------------
+        import time as _t57
+        doc57a = lo.abrir_oculto(ctx, "private:factory/swriter")
+        doc57b = lo.abrir_oculto(ctx, "private:factory/swriter")
+        tmp57 = os.path.join(TMP_DIR, "f2-retarget")
+        os.makedirs(tmp57, exist_ok=True)
+        ruta57j = os.path.join(tmp57, "contador-metricas.json")
+        ruta57m = os.path.join(tmp57, "contador-metrica.txt")
+        ruta57h = os.path.join(tmp57, "progreso-hoy.json")
+        ruta57s = os.path.join(tmp57, "sesiones-escritura.jsonl")
+        for _p57 in (ruta57j, ruta57h, ruta57s):
+            try:
+                os.remove(_p57)
+            except OSError:
+                pass
+        with open(ruta57m, "w", encoding="utf-8") as f:
+            f.write("palabras")
+        ok57 = False
+        det57 = ""
+        try:
+            doc57b.Text.setString("texto previo que no debe sumar al abrir el segundo documento")
+            r57 = py_user(ctx, "iniciar_contador", doc57a, ruta57j, ruta57m, False)
+            doc57a.Text.setString("base")
+            _t57.sleep(0.55)
+            doc57a.Text.setString("base nuevo")
+            ret57 = py_user(ctx, "retarget_contador", doc57b)
+            _t57.sleep(0.60)
+            with open(ruta57j, encoding="utf-8") as f:
+                datos57 = json.load(f)
+            ok57 = (r57 == "OK" and ret57 is True
+                    and datos57.get("documento") == getattr(doc57b, "Title", "")
+                    and datos57.get("palabras_hoy") == 2)
+            det57 = "retarget=%s esperado_hoy=2 real=%r doc=%r" % (
+                ret57, datos57.get("palabras_hoy"), datos57.get("documento"))
+        except Exception as e57:
+            det57 = repr(e57)[:180]
+        finally:
+            py_user(ctx, "detener_contador")
+            for _d57 in (doc57a, doc57b):
+                try:
+                    _d57.close(True)
+                except Exception:
+                    pass
+        res(ok57, "A57", "Edición pendiente de A se guarda antes de retarget a B; texto previo de B no suma", det57)
+
+        # ---------------- A58: disposing persiste el último total capturado pese al throttle ----------------
+        doc58 = lo.abrir_oculto(ctx, "private:factory/swriter")
+        tmp58 = os.path.join(TMP_DIR, "f2-dispose")
+        os.makedirs(tmp58, exist_ok=True)
+        ruta58j = os.path.join(tmp58, "contador-metricas.json")
+        ruta58m = os.path.join(tmp58, "contador-metrica.txt")
+        ruta58h = os.path.join(tmp58, "progreso-hoy.json")
+        ruta58s = os.path.join(tmp58, "sesiones-escritura.jsonl")
+        for _p58 in (ruta58j, ruta58h, ruta58s):
+            try:
+                os.remove(_p58)
+            except OSError:
+                pass
+        with open(ruta58m, "w", encoding="utf-8") as f:
+            f.write("palabras")
+        ok58 = False
+        det58 = ""
+        doc58b = None
+        try:
+            r58 = py_user(ctx, "iniciar_contador", doc58, ruta58j, ruta58m, False)
+            doc58.Text.setString("inicio")
+            _t57.sleep(0.55)
+            doc58.Text.setString("inicio final")
+            # Espera por el resultado observado, no por una demora fija: el contador debe
+            # recibir la edición antes de cerrar el documento y dejarla persistida.
+            _fin58 = _t57.time() + 3.0
+            datos58 = {}
+            while _t57.time() < _fin58:
+                try:
+                    with open(ruta58j, encoding="utf-8") as f:
+                        datos58 = json.load(f)
+                    if datos58.get("palabras") == 2 and datos58.get("palabras_hoy") == 2:
+                        break
+                except Exception:
+                    pass
+                _t57.sleep(0.05)
+            doc58.close(True)
+            doc58b = lo.abrir_oculto(ctx, "private:factory/swriter")
+            doc58b.Text.setString("texto previo existente en el archivo")
+            r58b = py_user(ctx, "iniciar_contador", doc58b, ruta58j, ruta58m, False)
+            with open(ruta58j, encoding="utf-8") as f:
+                datos58b = json.load(f)
+            ok58 = (r58 == "OK" and r58b == "OK" and datos58.get("palabras_hoy") == 2
+                    and datos58b.get("palabras_hoy") == 2)
+            det58 = "antes_cierre=%r tras_reabrir_con_texto_previo=%r" % (
+                datos58.get("palabras_hoy"), datos58b.get("palabras_hoy"))
+        except Exception as e58:
+            det58 = repr(e58)[:180]
+        finally:
+            py_user(ctx, "detener_contador")
+            for _d58 in (doc58, doc58b):
+                try:
+                    if _d58 is not None:
+                        _d58.close(True)
+                except Exception:
+                    pass
+        res(ok58, "A58", "El progreso diario sobrevive al cierre y reapertura del documento sin contar texto previo", det58)
+
+        # ---------------- A59: hash de sincronización Google Docs completo (F0.1) ----------------
+        # Usa la función real del motor del repo (no exportada a Basic): cada edición
+        # debe cambiar el hash; recalcular sin cambios y deshacer un formato deben
+        # dejarlo igual (porciones partidas con los mismos atributos no cuentan).
+        sys.path.insert(0, os.path.join(PROYECTO, "mejoras"))
+        import motor_escritura as _me59
+        doc59 = lo.abrir_oculto(ctx, "private:factory/swriter")
+        det59 = []
+        ok59 = False
+        try:
+            txt59 = doc59.Text
+            txt59.setString("Párrafo con nota al pie y texto de prueba.")
+            fn59 = doc59.createInstance("com.sun.star.text.Footnote")
+            txt59.insertTextContent(txt59.getEnd(), fn59, False)
+            fn59.setString("Nota original.")
+            p59 = txt59.createEnumeration().nextElement()
+
+            def _rango59(a, b):
+                c = txt59.createTextCursorByRange(p59.getStart())
+                c.goRight(a, False)
+                c.goRight(b - a, True)
+                return c
+
+            def _h59():
+                return _me59._sha256_contenido_doc(doc59)
+
+            previo = _h59()
+            det59.append(("estable", _h59() == previo))
+            pasos59 = [
+                ("nota_al_pie", lambda: fn59.setString("Nota CAMBIADA.")),
+                ("alineacion", lambda: setattr(p59, "ParaAdjust", 3)),
+                ("estilo_parrafo", lambda: setattr(p59, "ParaStyleName", "Quotations")),
+                ("subrayado", lambda: setattr(_rango59(0, 8), "CharUnderline", 1)),
+                ("tachado", lambda: setattr(_rango59(9, 12), "CharStrikeout", 1)),
+                ("negrita", lambda: setattr(_rango59(13, 17), "CharWeight", 150.0)),
+                ("cursiva", lambda: setattr(_rango59(18, 20), "CharPosture",
+                                            uno.Enum("com.sun.star.awt.FontSlant", "ITALIC"))),
+                ("enlace", lambda: setattr(_rango59(21, 26), "HyperLinkURL", "https://example.com")),
+                ("parrafo_vacio", lambda: txt59.insertControlCharacter(txt59.getEnd(), 0, False)),
+                ("texto", lambda: txt59.insertString(txt59.getEnd(), "más", False)),
+            ]
+            for nombre59, accion59 in pasos59:
+                accion59()
+                nuevo = _h59()
+                det59.append((nombre59, nuevo != previo))
+                previo = nuevo
+            # Negrita y vuelta atrás: las porciones partidas con iguales atributos no cambian el hash.
+            r59 = _rango59(2, 6)
+            r59.CharWeight = 150.0
+            r59.CharWeight = 100.0
+            det59.append(("porciones_canonicas", _h59() == previo))
+            ok59 = all(v for _n, v in det59)
+        except Exception as e59:
+            det59.append(("excepcion", repr(e59)[:160]))
+        finally:
+            doc59.close(True)
+        res(ok59, "A59",
+            "Hash de sync Google Docs: nota al pie, alineación, estilo, subrayado/tachado, negrita/cursiva/enlace, "
+            "párrafo vacío y texto lo cambian; estable y canónico ante porciones partidas",
+            [d for d in det59 if d[1] is not True])
 
     print("Resumen avanzadas: %d FAIL" % fallos)
     return fallos

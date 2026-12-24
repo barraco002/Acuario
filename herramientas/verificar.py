@@ -52,6 +52,7 @@ ATAJOS = [  # tabla de T4.8 + atajos literarios v3 (D, A, E) + contador (C, F2.2
     ("V48", "E", S | C | A, "InsertarSeparadorEscena"),
     ("V49", "C", S | C | A, "AlternarContador"),
     ("V54", "A", C | A, "AbrirPaletaComandos"),
+    ("V55", "G", S | C | A, "SincronizarGoogleDocs"),
 ]
 # F3.3: el menu Escritura es un ARBOL (ui_manifest.json: menubar_arbol). V45 aplana ese arbol
 # (sin el duplicado historico de AlternarContador: viene una sola vez, en Document~o) y exige
@@ -180,6 +181,11 @@ def _paleta_mal_desde_xcu(texto_xcu, esquema, paleta):
     return mal
 
 
+def _plantilla_activa(ws):
+    """Seccion de plantilla del tema activo (Obsidian trae la suya); si no tiene, la de AQUARIUS."""
+    return TEMA_AQ["obsidian"] if ws.get("theme") == "obsidian" else TEMA_AQ
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--perfil", default="clon", help="clon, real o una URL file:/// de UserInstallation")
@@ -259,7 +265,7 @@ def verificar(ctx, a, gate, user, xcu):
     fab = lo.config(ctx, "/org.openoffice.Setup/Office/Factories").getByName(MODULO)
     url_plantilla = fab.getByName("ooSetupFactoryTemplateFile")
     ruta_plantilla = uno.fileUrlToSystemPath(url_plantilla) if url_plantilla.startswith("file:") else ""
-    ok(ruta_plantilla.endswith(PLANTILLA_AQ) and os.path.exists(ruta_plantilla), "V04",
+    ok(ruta_plantilla.endswith(_plantilla_activa(_ws_v)["template_filename"]) and os.path.exists(ruta_plantilla), "V04",
        "Plantilla por defecto de Writer = %s y existe" % PLANTILLA_AQ, url_plantilla or "(vacia)")
 
     # V10-V25 ajustes de la Fase 1
@@ -494,16 +500,44 @@ def verificar(ctx, a, gate, user, xcu):
     ok(not detalle, "V45", "Menu Escritura completo%s" % (" y barra estandar podada" if (_ws_activo == "aquarius" and gate_dice(gate, "G8")) else " (espacio %s)" % _ws_activo),
        "; ".join(detalle))
 
-    # V81 el motor Python instalado es exactamente el fuente del proyecto
-    ruta_motor = os.path.join(user, "Scripts", "python", "motor_escritura.py")
-    ruta_fuente = os.path.join(PROYECTO, "mejoras", "motor_escritura.py")
+    # V81 el motor Python instalado es exactamente el fuente del proyecto: el motor real en
+    # Scripts\python\pythonpath, el puente con su nombre de siempre y el modulo de ganchos de arranque
+    _sp81 = os.path.join(user, "Scripts", "python")
+    ruta_motor = os.path.join(_sp81, "pythonpath", "motor_escritura.py")
+    _pares81 = (
+        (ruta_motor, os.path.join(PROYECTO, "mejoras", "motor_escritura.py")),
+        (os.path.join(_sp81, "motor_escritura.py"), os.path.join(PROYECTO, "mejoras", "motor_escritura_puente.py")),
+        (os.path.join(_sp81, "aquarius_eventos.py"), os.path.join(PROYECTO, "mejoras", "aquarius_eventos.py")),
+    )
     try:
         huella = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
-        igual = os.path.exists(ruta_motor) and huella(ruta_motor) == huella(ruta_fuente)
-        ok(igual, "V81", "motor_escritura.py instalado coincide con el fuente (v3.2)",
-           "instalado=%s" % (ruta_motor if os.path.exists(ruta_motor) else "falta"))
+        _mal81 = [os.path.relpath(i, _sp81) for i, f in _pares81 if not os.path.exists(i) or huella(i) != huella(f)]
+        ok(not _mal81, "V81", "Motor (pythonpath), puente motor_escritura.py y aquarius_eventos.py coinciden con el fuente",
+           "difieren o faltan: %s" % ", ".join(_mal81))
     except Exception as e:
-        res("FAIL", "V81", "motor_escritura.py instalado coincide con el fuente (v3.2)", e)
+        res("FAIL", "V81", "Motor (pythonpath), puente motor_escritura.py y aquarius_eventos.py coinciden con el fuente", e)
+
+    # V95 cache .pyc vigente: LibreOffice no escribe .pyc (dont_write_bytecode), asi que el
+    # instalador lo deja compilado; uno viejo o ausente no rompe nada pero hace lento el arranque
+    try:
+        import importlib.util as _iu95
+        _mal95 = []
+        for _py95 in [ruta_motor] + [os.path.join(_sp81, x) for x in
+                                     ("gdocs_sync.py", "ui_guard.py", "herramientas_prosa.py", "estudio_temas.py")]:
+            _pyc95 = _iu95.cache_from_source(_py95)
+            if not os.path.exists(_pyc95):
+                _mal95.append("%s sin .pyc" % os.path.basename(_py95))
+                continue
+            with open(_pyc95, "rb") as _f95:
+                _cab95 = _f95.read(16)
+            _flags95 = int.from_bytes(_cab95[4:8], "little")
+            with open(_py95, "rb") as _f95:
+                _hash95 = _iu95.source_hash(_f95.read())
+            if _cab95[:4] != _iu95.MAGIC_NUMBER or _flags95 != 3 or _cab95[8:16] != _hash95:
+                _mal95.append("%s .pyc viejo o de otra version" % os.path.basename(_py95))
+        ok(not _mal95, "V95", "Caché .pyc del motor y sus módulos al día (hash del fuente)", "; ".join(_mal95))
+    except Exception as e:
+        res("FAIL", "V95", "Caché .pyc del motor y sus módulos al día (hash del fuente)", e)
 
     # V83 la biblioteca Basic instalada trae las piezas nuevas (tipografia desde el motor, validador, ayuda en dos partes)
     ok("lista_tipografias" in fuente and tiene("SoloDigitos") and tiene("NombresTipografiasEn")
@@ -604,7 +638,7 @@ def verificar(ctx, a, gate, user, xcu):
         _huella90 = lambda p: hashlib.sha256(open(p, "rb").read()).hexdigest()
         _ok90 = True
         _det90 = []
-        for _f90 in ("ui_guard.py", "ui_manifest.json", "aquarius_theme.json",
+        for _f90 in ("gdocs_sync.py", "ui_guard.py", "ui_manifest.json", "aquarius_theme.json",
                      "herramientas_prosa.py", "estudio_temas.py", "auditor_prosa_ui.py"):
             _r90 = os.path.join(user, "Scripts", "python", _f90)
             _s90 = os.path.join(PROYECTO, "mejoras", _f90)
@@ -615,6 +649,27 @@ def verificar(ctx, a, gate, user, xcu):
            "; ".join(_det90))
     except Exception as e:
         res("FAIL", "V90", "Modulos Powerhouse y manifiestos instalados coinciden con el fuente", e)
+
+    # V94 ganchos de ciclo de vida y autolanzador HUD/Google Docs Sync en ApplicationEvents
+    try:
+        _cfg_ev94 = lo.config(ctx, "/org.openoffice.Office.Events/ApplicationEvents/Bindings")
+        _esperados94 = {
+            "OnViewCreated": "aquarius_eventos.py$evento_vista_creada",
+            "OnFocus": "aquarius_eventos.py$evento_foco_vista",
+            "OnSaveDone": "motor_escritura.py$evento_documento_guardado",
+            "OnSaveAsDone": "motor_escritura.py$evento_documento_guardado",
+        }
+        _mal94 = []
+        for _ev94, _fn94 in _esperados94.items():
+            if not _cfg_ev94.hasByName(_ev94):
+                _mal94.append("%s falta" % _ev94)
+            else:
+                _u94 = str(getattr(_cfg_ev94.getByName(_ev94), "BindingURL", "") or "")
+                if _fn94 not in _u94:
+                    _mal94.append("%s=%s" % (_ev94, _u94))
+        ok(not _mal94, "V94", "ApplicationEvents/Bindings conectados a HUD y Google Docs Sync", "; ".join(_mal94))
+    except Exception as e:
+        res("FAIL", "V94", "ApplicationEvents/Bindings conectados a HUD y Google Docs Sync", e)
 
     # V91 (F3.1 + Powerhouse): esquema activo + esquemas rescatados AQUARIUS/Dark Castle preservados en XCU
     try:
@@ -632,7 +687,8 @@ def verificar(ctx, a, gate, user, xcu):
 
     # V92 (F3.1): estilos de la plantilla por defecto == template_styles del JSON
     try:
-        _est92 = TEMA_AQ["template_styles"]
+        _sec92 = _plantilla_activa(_ws_v)
+        _est92 = _sec92["template_styles"]
         _dec92 = lambda h: int(h.lstrip("#"), 16)
         doc92 = lo.abrir_oculto(ctx, url_plantilla, lo.pv("AsTemplate", True))
         try:
@@ -644,7 +700,7 @@ def verificar(ctx, a, gate, user, xcu):
                        and _chars92.getByName("Strong Emphasis").CharColor == _dec92(_est92["StrongEmphasis"])
                        and _chars92.getByName("Internet link").CharColor == _dec92(_est92["InternetLink"])
                        and _para92.getByName("Nota de escena").CharColor == _dec92(_est92["NotaDeEscena"])
-                       and _para92.getByName("Standard").CharFontName == "Segoe UI"
+                       and _para92.getByName("Standard").CharFontName == _sec92.get("fuente", "Segoe UI")
                        and _para92.getByName("Standard").CharHeight == 12)
         finally:
             doc92.close(True)
