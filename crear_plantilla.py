@@ -29,7 +29,7 @@ def _dec(hexcol):
     return int(hexcol.lstrip("#"), 16)
 
 
-def aplicar_estilos(doc, estilos):
+def aplicar_estilos(doc, estilos, fuente=FUENTE):
     h1 = _dec(estilos["Heading1"])
     h26 = _dec(estilos["Heading2_6"])
     enfasis = _dec(estilos["Emphasis"])
@@ -41,7 +41,7 @@ def aplicar_estilos(doc, estilos):
 
     base = para.getByName("Standard")
     for prop in ("CharFontName", "CharFontNameAsian", "CharFontNameComplex"):
-        base.setPropertyValue(prop, FUENTE)
+        base.setPropertyValue(prop, fuente)
     base.CharHeight = 12
     ls = base.ParaLineSpacing; ls.Mode = 0; ls.Height = 150; base.ParaLineSpacing = ls  # interlineado 1,5 como Obsidian
     base.ParaOrphans = 2
@@ -56,7 +56,7 @@ def aplicar_estilos(doc, estilos):
 
     heading = para.getByName("Heading")
     for prop in ("CharFontName", "CharFontNameAsian", "CharFontNameComplex"):
-        heading.setPropertyValue(prop, FUENTE)
+        heading.setPropertyValue(prop, fuente)
     heading.ParaKeepTogether = True
 
     tamanos = {1: 22, 2: 18, 3: 16, 4: 14, 5: 13, 6: 12}
@@ -126,16 +126,16 @@ def main():
     ap.add_argument("--pipe", default="loplantillas")
     ap.add_argument("--reusar", action="store_true")
     ap.add_argument("--fijar-por-defecto", action="store_true")
-    ap.add_argument("--tema", default="dark-castle", choices=["aquarius", "dark-castle"],
+    ap.add_argument("--tema", default="dark-castle", choices=["aquarius", "dark-castle", "obsidian"],
                     help="tema del JSON (defecto: dark-castle, comportamiento historico)")
     a = ap.parse_args()
-    seccion = _TEMA_JSON if a.tema == "aquarius" else _TEMA_JSON["dark_castle"]
+    seccion = _TEMA_JSON if a.tema == "aquarius" else _TEMA_JSON[a.tema.replace("-", "_")]
     salida = os.path.abspath(a.salida or os.path.join(lo.carpeta_user(a.perfil), "template", seccion["template_filename"]))
     url = uno.systemPathToFileUrl(salida)
     with lo.Sesion(a.perfil, a.pipe, reusar=a.reusar) as ctx:
         doc = lo.abrir_oculto(ctx, "private:factory/swriter")
         try:
-            aplicar_estilos(doc, seccion["template_styles"])
+            aplicar_estilos(doc, seccion["template_styles"], seccion.get("fuente", FUENTE))
             doc.storeToURL(url, (lo.pv("FilterName", "writer8_template"), lo.pv("Overwrite", True)))
         finally:
             doc.close(True)

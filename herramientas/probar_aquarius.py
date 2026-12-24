@@ -156,11 +156,14 @@ def main():
         # AQ07 perfil: XCU esquema activo segun aquarius_workspace.json + nodo AQUARIUS preservado + plantilla por defecto
         try:
             esperado_cur = "AQUARIUS"
+            nombre_plan = "AQUARIUS.ott"
             ws_json = os.path.join(user, "config", "aquarius_workspace.json")
             if os.path.exists(ws_json):
                 try:
                     ws = json.load(open(ws_json, encoding="utf-8"))
                     tid = ws.get("theme") or tema.get("default_theme") or ""
+                    if tid == "obsidian":
+                        nombre_plan = tema["obsidian"]["template_filename"]
                     for bucket in ("palettes", "rescued_schemes", "custom_presets"):
                         tb = (tema.get(bucket) or {}).get(tid)
                         if isinstance(tb, dict) and tb.get("scheme_name"):
@@ -181,8 +184,8 @@ def main():
                 mm = re.search(r'oor:name="Color"[^>]*><value>(\d+)</value>', mcol.group(1))
                 docdec = int(mm.group(1)) if mm else None
             mplan = re.findall(r'ooSetupFactoryTemplateFile[^>]*><value>([^<]+)</value>', xcu)
-            plan_ok = bool(mplan) and mplan[-1].endswith("AQUARIUS.ott")
-            ruta_plan = os.path.join(user, "template", "AQUARIUS.ott")
+            plan_ok = bool(mplan) and mplan[-1].endswith(nombre_plan)
+            ruta_plan = os.path.join(user, "template", nombre_plan)
             ok(mcur and mcur[-1] == esperado_cur and nodos == 1 and nodo_activo and docdec == dec("#0D141B") and plan_ok and os.path.exists(ruta_plan),
                "AQ07", "perfil: CurrentColorScheme=%s, nodo AQUARIUS unico (%d), DocColor=#0D141B, plantilla por defecto existe" % (esperado_cur, nodos),
                "cur=%r esperado=%r nodos=%d nodo_activo=%s docdec=%r plan=%r existe=%s" % (mcur[-1:], esperado_cur, nodos, nodo_activo, docdec, mplan[-1:], os.path.exists(ruta_plan)))

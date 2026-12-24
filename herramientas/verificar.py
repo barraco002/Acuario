@@ -181,6 +181,11 @@ def _paleta_mal_desde_xcu(texto_xcu, esquema, paleta):
     return mal
 
 
+def _plantilla_activa(ws):
+    """Seccion de plantilla del tema activo (Obsidian trae la suya); si no tiene, la de AQUARIUS."""
+    return TEMA_AQ["obsidian"] if ws.get("theme") == "obsidian" else TEMA_AQ
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--perfil", default="clon", help="clon, real o una URL file:/// de UserInstallation")
@@ -260,7 +265,7 @@ def verificar(ctx, a, gate, user, xcu):
     fab = lo.config(ctx, "/org.openoffice.Setup/Office/Factories").getByName(MODULO)
     url_plantilla = fab.getByName("ooSetupFactoryTemplateFile")
     ruta_plantilla = uno.fileUrlToSystemPath(url_plantilla) if url_plantilla.startswith("file:") else ""
-    ok(ruta_plantilla.endswith(PLANTILLA_AQ) and os.path.exists(ruta_plantilla), "V04",
+    ok(ruta_plantilla.endswith(_plantilla_activa(_ws_v)["template_filename"]) and os.path.exists(ruta_plantilla), "V04",
        "Plantilla por defecto de Writer = %s y existe" % PLANTILLA_AQ, url_plantilla or "(vacia)")
 
     # V10-V25 ajustes de la Fase 1
@@ -682,7 +687,8 @@ def verificar(ctx, a, gate, user, xcu):
 
     # V92 (F3.1): estilos de la plantilla por defecto == template_styles del JSON
     try:
-        _est92 = TEMA_AQ["template_styles"]
+        _sec92 = _plantilla_activa(_ws_v)
+        _est92 = _sec92["template_styles"]
         _dec92 = lambda h: int(h.lstrip("#"), 16)
         doc92 = lo.abrir_oculto(ctx, url_plantilla, lo.pv("AsTemplate", True))
         try:
@@ -694,7 +700,7 @@ def verificar(ctx, a, gate, user, xcu):
                        and _chars92.getByName("Strong Emphasis").CharColor == _dec92(_est92["StrongEmphasis"])
                        and _chars92.getByName("Internet link").CharColor == _dec92(_est92["InternetLink"])
                        and _para92.getByName("Nota de escena").CharColor == _dec92(_est92["NotaDeEscena"])
-                       and _para92.getByName("Standard").CharFontName == "Segoe UI"
+                       and _para92.getByName("Standard").CharFontName == _sec92.get("fuente", "Segoe UI")
                        and _para92.getByName("Standard").CharHeight == 12)
         finally:
             doc92.close(True)
