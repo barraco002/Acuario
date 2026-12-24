@@ -83,7 +83,7 @@ class AuditorProsaApp:
 
     def _construir(self):
         c = self.c
-        self.root.title("Aquarius — Auditor de Prosa (No destructivo)")
+        self.root.title("Acuario — Auditor de Prosa (No destructivo)")
         self.root.configure(bg=c["bg"])
         self.root.geometry("760x610")
         self.root.minsize(640, 480)
@@ -306,7 +306,7 @@ class VisorDiffApp:
         borde = "#353C49" if oscuro else "#D0D7DE"
         fg = "#EEF1F6" if oscuro else "#1F2328"
 
-        root.title(f"Aquarius — Diff de Snapshot ({self.datos.get('documento', '')})")
+        root.title(f"Acuario — Diff de Snapshot ({self.datos.get('documento', '')})")
         root.configure(bg=bg)
         root.geometry("760x540")
         marco = tk.Frame(root, bg=bg, highlightbackground=borde, highlightthickness=1)
@@ -342,7 +342,7 @@ class VisorDiffApp:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Auditor de Prosa y Visor Diff Aquarius")
+    ap = argparse.ArgumentParser(description="Auditor de Prosa y Visor Diff Acuario")
     ap.add_argument("--modo", choices=("auditor", "diff"), default="auditor")
     ap.add_argument("--datos", required=True)
     ap.add_argument("--cmd", default="")

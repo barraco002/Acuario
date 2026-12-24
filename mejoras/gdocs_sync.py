@@ -46,7 +46,7 @@ MIME_DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.docu
 MIME_ODT = "application/vnd.oasis.opendocument.text"
 
 # F0.3: alcance mínimo. drive.file ("Recommended / Non-sensitive" en la tabla oficial de
-# alcances) solo da acceso a los Google Docs creados o abiertos por Aquarius; con él la
+# alcances) solo da acceso a los Google Docs creados o abiertos por Acuario; con él la
 # app puede publicarse «In production» sin verificación de alcances restringidos.
 SCOPES_DEFECTO = (
     "https://www.googleapis.com/auth/drive.file",
@@ -155,8 +155,8 @@ def mensaje_error_amigable(exc):
         return MENSAJE_RECONECTAR
     txt = str(exc or "")
     if txt.startswith("HTTP 404"):
-        return ("Ese Google Doc no está disponible para Aquarius: con el permiso limitado "
-                "(drive.file) solo puedo abrir documentos creados o abiertos desde Aquarius.")
+        return ("Ese Google Doc no está disponible para Acuario: con el permiso limitado "
+                "(drive.file) solo puedo abrir documentos creados o abiertos desde Acuario.")
     return txt
 
 
@@ -459,7 +459,7 @@ def conectar_oauth_navegador(base_dir=None, timeout=180, scopes=SCOPES_DEFECTO,
                 cuerpo = "<h2>Autorización cancelada</h2><p>Puedes cerrar esta pestaña y volver a LibreOffice.</p>"
             elif st != state or not code:
                 resultado["error"] = "Respuesta OAuth inválida (state/code)."
-                cuerpo = "<h2>Error de verificación</h2><p>Vuelve a intentarlo desde Aquarius.</p>"
+                cuerpo = "<h2>Error de verificación</h2><p>Vuelve a intentarlo desde Acuario.</p>"
             else:
                 resultado["code"] = code
                 cuerpo = (
@@ -468,7 +468,7 @@ def conectar_oauth_navegador(base_dir=None, timeout=180, scopes=SCOPES_DEFECTO,
                 )
             html_doc = (
                 "<!doctype html><html><head><meta charset='utf-8'>"
-                "<title>Aquarius — Google Docs</title>"
+                "<title>Acuario — Google Docs</title>"
                 "<style>body{font-family:Segoe UI,sans-serif;background:#16191D;color:#E6E9EF;"
                 "display:flex;align-items:center;justify-content:center;height:100vh;margin:0}"
                 ".card{background:#1E2228;border:1px solid #313742;padding:28px 34px;max-width:440px;text-align:center}"
@@ -904,7 +904,7 @@ def sincronizar_documento_datos(
 
 
 def resumen_estado_para_hud(clave_local, base_dir=None):
-    """Resumen compacto para el JSON del HUD Aquarius sin red."""
+    """Resumen compacto para el JSON del HUD Acuario sin red."""
     cfg = cargar_client_config(base_dir)
     tok = cargar_token(base_dir)
     links_data = cargar_links(base_dir)
@@ -1176,7 +1176,7 @@ class GoogleDocsSyncUI:
     def _construir(self):
         tk = self.tk
         c = self.c
-        self.root.title("Aquarius — Sincronización automática con Google Docs")
+        self.root.title("Acuario — Sincronización automática con Google Docs")
         self.root.configure(bg=c["bg"])
         self.root.geometry("768x470" if self.modo == "gestor" else "540x320")
         self.root.minsize(640 if self.modo == "gestor" else 480, 430 if self.modo == "gestor" else 260)
@@ -1252,8 +1252,8 @@ class GoogleDocsSyncUI:
         p_lib.pack(fill="x", padx=6, pady=4)
         tk.Label(p_lib, text="3. ABRIR UN GOOGLE DOC POR ENLACE", bg=c["panel"], fg=c["muted"],
                  font=("Segoe UI", 8, "bold"), anchor="w").pack(fill="x")
-        tk.Label(p_lib, text="Pega el enlace de un Google Doc creado con Aquarius para abrirlo en Writer "
-                             "ya vinculado. Por seguridad, Aquarius no ve el resto de tu Google Drive.",
+        tk.Label(p_lib, text="Pega el enlace de un Google Doc creado con Acuario para abrirlo en Writer "
+                             "ya vinculado. Por seguridad, Acuario no ve el resto de tu Google Drive.",
                  bg=c["panel"], fg=c["fg"], font=("Segoe UI", 9), anchor="w", justify="left",
                  wraplength=680).pack(fill="x", pady=(4, 6))
         f_bus = tk.Frame(p_lib, bg=c["panel"])
@@ -1368,7 +1368,7 @@ class GoogleDocsSyncUI:
             "2. En 'APIs y servicios > Biblioteca', habilita 'Google Drive API'.\n"
             "3. En 'Pantalla de consentimiento OAuth': tipo de usuario 'Externo' y pulsa "
             "'Publicar app' para dejarla 'En producción' (si queda 'En prueba', Google corta "
-            "el acceso cada 7 días). Aquarius solo pide el permiso limitado 'drive.file'.\n"
+            "el acceso cada 7 días). Acuario solo pide el permiso limitado 'drive.file'.\n"
             "4. En 'Credenciales > Crear credenciales > ID de cliente OAuth', elige 'App de escritorio', "
             "descarga el JSON e impórtalo con «Importar JSON…».\n"
             "5. Al conectar, Google avisará de que la app no está verificada: es tu propia app; "
@@ -1542,7 +1542,7 @@ class GoogleDocsSyncUI:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Gestor de Sincronización con Google Docs — Aquarius")
+    ap = argparse.ArgumentParser(description="Gestor de Sincronización con Google Docs — Acuario")
     ap.add_argument("--modo", default="gestor", choices=("gestor", "conflicto"))
     ap.add_argument("--doc-key", default="")
     ap.add_argument("--doc-titulo", default="Sin título")

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""Estudio de Temas y Tipografía para LibreOffice-Aquarius Powerhouse (v2).
+"""Estudio de Temas y Tipografía para LibreOffice-Acuario (v2).
 
 Módulo dual:
 1. API pura (solo stdlib) para:
@@ -283,7 +283,7 @@ def construir_paleta_completa(
     }
     pal.update(AUTORES_DEFECTO)
 
-    # Colores del HUD Aquarius (siempre nítidos y legibles sobre Windows 10)
+    # Colores del HUD Acuario (siempre nítidos y legibles sobre Windows 10)
     if oscuro:
         ov_bg = mezclar_hex(chrome_bg, "#FFFFFF", 0.04)
         ov_sup = mezclar_hex(ov_bg, "#FFFFFF", 0.06)
@@ -613,7 +613,7 @@ def resolver_tema(tema_id, ruta=None):
     # Fallback final al root v1
     return {
         "id": "aquarius",
-        "label": "Aquarius",
+        "label": "Acuario",
         "scheme_name": data.get("scheme_name", "AQUARIUS"),
         "application_appearance": 2,
         "libreoffice_theme": 1,
@@ -753,7 +753,7 @@ class EstudioVisualApp:
         MUTED = "#9AA4B4"
         ACENTO = "#3B82F6"
 
-        self.root.title("Aquarius Powerhouse — Estudio Visual y Página")
+        self.root.title("Acuario — Estudio Visual y Página")
         self.root.configure(bg=BG)
         self.root.geometry("960x700")
         self.root.minsize(880, 620)
@@ -902,7 +902,7 @@ class EstudioVisualApp:
         for val, tit in (("word", "Word Ribbon (Estándar)"),
                          ("word_compacto", "Word Compacto"),
                          ("clasico", "Writer Clásico"),
-                         ("aquarius", "Aquarius Minimalista")):
+                         ("aquarius", "Acuario Minimalista")):
             tk.Radiobutton(col_der, text=tit, variable=self.var_workspace, value=val,
                            bg=PANEL, fg=FG, selectcolor="#121519", activebackground=PANEL,
                            activeforeground=FG, font=("Segoe UI", 9)).pack(anchor="w", padx=16)
@@ -911,7 +911,7 @@ class EstudioVisualApp:
 
         for var, txt in ((self.var_reglas, "Mostrar reglas"),
                          (self.var_status, "Mostrar barra de estado"),
-                         (self.var_hud, "Mostrar cápsula HUD Aquarius")):
+                         (self.var_hud, "Mostrar cápsula HUD Acuario")):
             tk.Checkbutton(col_der, text=txt, variable=var, bg=PANEL, fg=FG,
                            selectcolor="#121519", activebackground=PANEL, activeforeground=FG,
                            font=("Segoe UI", 9)).pack(anchor="w", padx=12, pady=1)
@@ -1102,7 +1102,7 @@ class EstudioVisualApp:
                            "observando el borde nítido del papel.",
                       fill=font_fg, font=("Georgia", 9))
 
-        # Mini cápsula HUD flotante Aquarius en la parte inferior
+        # Mini cápsula HUD flotante Acuario en la parte inferior
         ov_bg = mezclar_hex(app_bg, "#FFFFFF", 0.08) if osc else "#FFFFFF"
         ov_bd = mezclar_hex(app_bg, "#FFFFFF", 0.22) if osc else "#B8C0CC"
         ov_fg = "#F3F6FA" if osc else "#1F2328"
@@ -1113,7 +1113,7 @@ class EstudioVisualApp:
         c.create_rectangle(cx1, cy1, cx1 + cw, cy2, fill=ov_bg, outline=ov_bd, width=1)
         c.create_text(cx1 + 14, (cy1 + cy2) // 2, anchor="w", text="1.240 palabras ▾",
                       fill=ov_fg, font=("Segoe UI", 8, "bold"))
-        c.create_text(cx1 + cw - 12, (cy1 + cy2) // 2, anchor="e", text="▸ Sprint  |  ○ Docs  |  Aquarius",
+        c.create_text(cx1 + cw - 12, (cy1 + cy2) // 2, anchor="e", text="▸ Sprint  |  ○ Docs  |  Acuario",
                       fill=ov_mut, font=("Segoe UI", 7))
 
     def _construir_datos_actuales(self, pid=None, label=None):
@@ -1250,7 +1250,7 @@ class EstudioVisualApp:
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description="Estudio Visual y Rescate de Temas Aquarius")
+    ap = argparse.ArgumentParser(description="Estudio Visual y Rescate de Temas Acuario")
     ap.add_argument("--rescatar-xcu", default="", help="Ruta a registrymodifications.xcu para rescatar esquemas")
     ap.add_argument("--temas", default=RUTA_THEME_DEFECTO, help="Ruta a aquarius_theme.json")
     ap.add_argument("--perfil", default="real", help="Perfil LibreOffice (clon, real o ruta)")

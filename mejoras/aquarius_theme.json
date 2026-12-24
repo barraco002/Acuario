@@ -529,7 +529,7 @@
       }
     },
     "aquarius_abismo": {
-      "label": "Aquarius Abismo",
+      "label": "Acuario Abismo",
       "scheme_name": "Aquarius Abismo",
       "application_appearance": 2,
       "libreoffice_theme": 1,
@@ -1000,7 +1000,7 @@
   },
   "rescued_schemes": {
     "AQUARIUS": {
-      "label": "AQUARIUS (Respaldo)",
+      "label": "Acuario (Respaldo)",
       "scheme_name": "AQUARIUS",
       "application_appearance": 2,
       "libreoffice_theme": 1,

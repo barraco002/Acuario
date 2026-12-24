@@ -2958,7 +2958,7 @@ def restablecer_tinta_automatica(doc):
 
 
 def verificar_ui_texto(ruta_salida=""):
-    """Diagnóstico SOLO LECTURA de la UI AQUARIUS (para el menú Escritura).
+    """Diagnóstico SOLO LECTURA de la UI ACUARIO (para el menú Escritura).
     Devuelve el resumen; el detalle completo va a ruta_salida si se pide.
     La reparación jamás se hace desde aquí (Writer abierto): es reparar-ui con LO cerrado."""
     try:
@@ -2973,9 +2973,9 @@ def verificar_ui_texto(ruta_salida=""):
             except Exception:
                 pass
         if derivas == 0:
-            return "UI AQUARIUS: SIN DERIVAS (0). Todo coincide con el manifiesto."
+            return "UI ACUARIO: SIN DERIVAS (0). Todo coincide con el manifiesto."
         resumen = "\n".join(f for f in filas if f.startswith("DRIFT"))[:700]
-        return "UI AQUARIUS: %d deriva(s) detectada(s):\n%s" % (derivas, resumen)
+        return "UI ACUARIO: %d deriva(s) detectada(s):\n%s" % (derivas, resumen)
     except Exception as e:
         return "Error al verificar la UI: %r" % (e,)
 
@@ -4255,7 +4255,7 @@ def contador_activo():
 
 
 # ==============================================================================
-# 10. Powerhouse Aquarius v2 (Puente AsyncCallback, Auditor, Diálogos, TTS, Export, Estudio)
+# 10. Powerhouse Acuario v2 (Puente AsyncCallback, Auditor, Diálogos, TTS, Export, Estudio)
 # ==============================================================================
 MAPA_CAMBIOS_UNO = {
     "modo_concentracion": "vivo",
@@ -5424,7 +5424,7 @@ def _confirmar_bajada_gdocs(doc):
         tipo = uno.Enum("com.sun.star.awt.MessageBoxType", "QUERYBOX")
         botones = uno.getConstantByName("com.sun.star.awt.MessageBoxButtons.BUTTONS_OK_CANCEL")
         caja = tk.createMessageBox(
-            ventana, tipo, botones, "Aquarius · Bajar cambios de Google Docs",
+            ventana, tipo, botones, "Acuario · Bajar cambios de Google Docs",
             "Hay una versión más nueva en Google Docs.\n\n"
             "Aplicarla reemplaza este archivo. Google Docs no conserva tus estilos propios "
             "(cambian a estilos de Google) y puede alterar otros formatos.\n\n"

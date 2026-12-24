@@ -722,7 +722,7 @@ def _estado_standardbar(ruta, man):
     modo = man.get("standardbar_modo", "podado")
     if modo == "nativo":
         if es_standardbar_podada(ruta, man):
-            return ("DRIFT", "standardbar podada de Aquarius presente en espacio no destructivo (debe retirarse)")
+            return ("DRIFT", "standardbar podada de Acuario presente en espacio no destructivo (debe retirarse)")
         if not os.path.exists(ruta):
             return ("OK", "barra estandar nativa intacta (sin poda destructiva)")
         return ("OK", "standardbar.xml personalizado del usuario preservado")
@@ -1001,7 +1001,7 @@ def reparar(user_dir, man=None, forzar=False):
                     os.remove(pack)
             except Exception:
                 pass
-            filas.append("standardbar podada de Aquarius retirada (modo nativo no destructivo)")
+            filas.append("standardbar podada de Acuario retirada (modo nativo no destructivo)")
         else:
             filas.append("standardbar nativo/usuario intacto")
     else:

@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-r"""HUD flotante Aquarius («Aquarius ▾») y Paleta de Comandos («Ctrl+Alt+A»).
+r"""HUD flotante Acuario («Acuario ▾») y Paleta de Comandos («Ctrl+Alt+A»).
 
 Ventana externa sin bordes (Tk), con estilos Win32 WS_EX_NOACTIVATE | WS_EX_TOOLWINDOW para no
 robar jamás el foco mientras acompaña a LibreOffice Writer. Acabado nativo nítido para Windows 10
@@ -61,7 +61,7 @@ ESPACIOS_ETIQUETAS = [
     ("word", "Word Ribbon (Estándar)"),
     ("word_compacto", "Word Compacto"),
     ("clasico", "Writer Clásico"),
-    ("aquarius", "Aquarius Minimalista"),
+    ("aquarius", "Acuario Minimalista"),
     ("concentracion", "Modo Concentración (Ctrl+Alt+Shift+F)"),
 ]
 
@@ -721,7 +721,7 @@ CATALOGO_COMANDOS_BASE = [
     {"id": "ws_word", "titulo": "Espacio: Word Ribbon (En pestañas)", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "word"}},
     {"id": "ws_compacto", "titulo": "Espacio: Word Compacto", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "word_compacto"}},
     {"id": "ws_clasico", "titulo": "Espacio: Writer Clásico", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "clasico"}},
-    {"id": "ws_aquarius", "titulo": "Espacio: Aquarius Minimalista", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "aquarius"}},
+    {"id": "ws_aquarius", "titulo": "Espacio: Acuario Minimalista", "categoria": "Espacio", "atajo": "", "payload": {"accion": "cambiar_espacio", "espacio": "aquarius"}},
     {"id": "ws_conc", "titulo": "Espacio: Modo Concentración", "categoria": "Espacio", "atajo": "Ctrl+Alt+Shift+F", "payload": {"accion": "cambiar_espacio", "espacio": "concentracion"}},
     {"id": "reglas_on", "titulo": "Mostrar reglas de Writer", "categoria": "Vista", "atajo": "", "payload": {"accion": "aplicar_preferencias", "show_rulers": True}},
     {"id": "reglas_off", "titulo": "Ocultar reglas de Writer", "categoria": "Vista", "atajo": "", "payload": {"accion": "aplicar_preferencias", "show_rulers": False}},
@@ -834,7 +834,7 @@ class PaletaComandos:
         # Cabecera / Buscador
         cab = tk.Frame(marco, bg=self.ov["fondo"], padx=10, pady=8)
         cab.pack(fill="x")
-        tk.Label(cab, text="AQUARIUS", bg=self.ov["accent"], fg="#FFFFFF",
+        tk.Label(cab, text="ACUARIO", bg=self.ov["accent"], fg="#FFFFFF",
                  font=("Segoe UI", 7, "bold"), padx=6, pady=2).pack(side="left", padx=(0, 8))
         self.var_q = tk.StringVar()
         self.entry = tk.Entry(cab, textvariable=self.var_q, bg=self.ov["fondo"], fg=self.ov["fila"],
@@ -997,7 +997,7 @@ class PaletaComandos:
             _devolver_foco_hwnd(0, hw_w)
 
 
-# ------------------------------------------------------------------ Cápsula HUD Aquarius
+# ------------------------------------------------------------------ Cápsula HUD Acuario
 
 def formatear_tiempo_lectura(palabras, ppm=200):
     pal = max(0, int(palabras or 0))
@@ -1365,7 +1365,7 @@ class Pildora:
                                     font=("Segoe UI", 9), anchor="w", padx=12, pady=3)
 
         # Cápsula inferior moderna redondeada:
-        # [ 1.240 palabras ▾  (+320 hoy) | ⏱ Sprint | ○ Docs | (■ Voz) | Aquarius ▾ ]
+        # [ 1.240 palabras ▾  (+320 hoy) | ⏱ Sprint | ○ Docs | (■ Voz) | Acuario ▾ ]
         self.barra_wrap = tk.Frame(self.cont, bg=self.ov["fondo"])
         self.barra_wrap.pack(side="bottom", fill="x")
 
@@ -1878,7 +1878,7 @@ class Pildora:
         except Exception:
             pass
 
-    # --- menú desplegable jerárquico Aquarius ▾ -----------------------------
+    # --- menú desplegable jerárquico Acuario ▾ -----------------------------
     def _al_redimensionar_menu(self, event=None):
         try:
             if event is not None and event.width and event.widget is self.menu_canvas:

@@ -110,11 +110,11 @@ def entradas_menu(g7):
         ]),
         ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraPlantillas", "Plant~illas", plantillas),
         None,
-        ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraAquarius", "A~QUARIUS", [
+        ("_submenu", "vnd.openoffice.org:CustomSubmenuEscrituraAquarius", "A~cuario", [
             ("AbrirPaletaComandos", "~Paleta de comandos (Ctrl+Alt+A)"),
             ("AbrirEstudioVisual", "~Estudio visual y página…"),
             ("AlternarTema", "Tema claro u ~oscuro"),
-            ("VerificarRepararUI", "~Verificar / Reparar UI AQUARIUS…"),
+            ("VerificarRepararUI", "~Verificar / Reparar UI ACUARIO…"),
             ("AyudaEscritura", "A~yuda de Escritura"),
         ]),
     ]

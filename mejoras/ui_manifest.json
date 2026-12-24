@@ -1,6 +1,6 @@
 {
   "version": 1,
-  "descripcion": "Fuente unica de verdad de la UI AQUARIUS (verificar-ui / reparar-ui). Confirmado empiricamente en LibreOffice 26.8.3.1: textobjectbar vive en WriterWindowState (Visible + ContextSensitive), la barra lateral (Sidebar) en WriterWindowState (Visible; el nodo Views swriter/10336 no guarda Visible en esta build) y las reglas en Writer/Layout/Window.",
+  "descripcion": "Fuente unica de verdad de la UI ACUARIO (verificar-ui / reparar-ui). Confirmado empiricamente en LibreOffice 26.8.3.1: textobjectbar vive en WriterWindowState (Visible + ContextSensitive), la barra lateral (Sidebar) en WriterWindowState (Visible; el nodo Views swriter/10336 no guarda Visible en esta build) y las reglas en Writer/Layout/Window.",
   "standardbar_rel": "config/soffice.cfg/modules/swriter/toolbar/standardbar.xml",
   "standardbar_bloque1": [
     {
@@ -203,7 +203,7 @@
     },
     {
       "submenu": "vnd.openoffice.org:CustomSubmenuEscrituraAquarius",
-      "label": "A~QUARIUS",
+      "label": "A~cuario",
       "items": [
         {
           "macro": "AbrirPaletaComandos",
@@ -219,7 +219,7 @@
         },
         {
           "macro": "VerificarRepararUI",
-          "label": "~Verificar / Reparar UI AQUARIUS…"
+          "label": "~Verificar / Reparar UI ACUARIO…"
         },
         {
           "macro": "AyudaEscritura",

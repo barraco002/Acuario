@@ -1527,9 +1527,9 @@ Sub VerificarRepararUI
 	Dim v As Variant
 	v = MotorPy("verificar_ui_texto", Array(DATOS & "\ui-verificar.txt"))
 	If MotorFallido(v) Then
-		MsgBox "No pude verificar la UI (el motor no respondio). Cierra LibreOffice y ejecuta reparar-aquarius.cmd para reparar y verificar.", 48, "Verificar / Reparar UI AQUARIUS"
+		MsgBox "No pude verificar la UI (el motor no respondio). Cierra LibreOffice y ejecuta reparar-aquarius.cmd para reparar y verificar.", 48, "Verificar / Reparar UI ACUARIO"
 	Else
-		MsgBox CStr(v) & Chr(10) & Chr(10) & "Para reparar tras una actualización: cierra LibreOffice y ejecuta reparar-aquarius.cmd.", 64, "Verificar / Reparar UI AQUARIUS"
+		MsgBox CStr(v) & Chr(10) & Chr(10) & "Para reparar tras una actualización: cierra LibreOffice y ejecuta reparar-aquarius.cmd.", 64, "Verificar / Reparar UI ACUARIO"
 	End If
 End Sub
 
@@ -1781,8 +1781,8 @@ End Sub
 Function TextoAyudaEscritura() As String
 	Dim n As String
 	n = Chr(10)
-	TextoAyudaEscritura = "ATAJOS DE ESCRITURA (también en el menú Escritura y Aquarius ▾)" & n & _
-		"Ctrl+Alt+A        —  Paleta de comandos Aquarius (buscador fuzzy)" & n & _
+	TextoAyudaEscritura = "ATAJOS DE ESCRITURA (también en el menú Escritura y Acuario ▾)" & n & _
+		"Ctrl+Alt+A        —  Paleta de comandos Acuario (buscador fuzzy)" & n & _
 		"Ctrl+Alt+Shift+F  —  Modo concentración (y lienzo continuo)" & n & _
 		"Ctrl+Alt+Shift+S  —  Sprint con avance en vivo y meta diaria" & n & _
 		"Ctrl+Alt+Shift+D  —  Normalizar diálogos y tipografía RAE (1 Ctrl+Z)" & n & _
@@ -1820,6 +1820,6 @@ Function TextoAyuda() As String
 End Function
 
 Sub AyudaEscritura
-	MsgBox TextoAyudaEscritura(), 64, "Ayuda de Escritura (Aquarius Powerhouse)"
+	MsgBox TextoAyudaEscritura(), 64, "Ayuda de Escritura (Acuario)"
 	MsgBox TextoAyudaNativos(), 64, "Atajos nativos de LibreOffice en español"
 End Sub

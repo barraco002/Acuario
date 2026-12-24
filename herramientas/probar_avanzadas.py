@@ -1348,10 +1348,10 @@ def main():
                 elif _x36 in _diarias36 and _occ36[0][0] != ():
                     _mal36.append("%s no es directa (ruta=%r)" % (_x36, _occ36[0][0]))
             _lab36 = [lb36 for (_r36, i36, lb36) in _hojas36 if "Escritura.Escritura.VerificarRepararUI?" in i36]
-            if _lab36 != ["~Verificar / Reparar UI AQUARIUS…"]:
+            if _lab36 != ["~Verificar / Reparar UI ACUARIO…"]:
                 _mal36.append("etiqueta VerificarRepararUI=%r" % (_lab36,))
             res(_pop36 is not None and not _mal36,
-                "A36", "Menu Escritura agrupado: 10 requeridas x1 en el arbol, 6 diarias directas, Verificar/Reparar UI AQUARIUS",
+                "A36", "Menu Escritura agrupado: 10 requeridas x1 en el arbol, 6 diarias directas, Verificar/Reparar UI ACUARIO",
                 "mal=%r popup=%s" % (_mal36, _pop36 is not None))
         except Exception as e36:
             res(False, "A36", "Menu Escritura agrupado (menubar.xml)", repr(e36)[:160])
