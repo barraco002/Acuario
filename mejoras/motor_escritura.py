@@ -4416,11 +4416,6 @@ def _reabrir_hud_si_queda_writer():
         ug = _importar_modulo_local("ui_guard")
         udir = _user_dir_actual()
         ws = ug.cargar_estado_workspace(udir) if (ug and udir) else {}
-        try:
-            if not doc.hasLocation() and not doc.isModified() and _es_tema_hoja_clara(udir):
-                _adaptar_estilos_de_un_doc(doc, MAPA_OSCURO_A_CLARO)
-        except Exception:
-            pass
         if not bool(ws.get("show_hud", True)):
             return
     except Exception:
